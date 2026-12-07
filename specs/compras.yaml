@@ -1,0 +1,82 @@
+# Modular Sub-Process Petri Net: Raw Materials Procurement (Compras_MP)
+# Can be chained from `Adquisicion_Producto_Completo` via `target_process_trigger: "Compras_MP:REQUEST_PURCHASE"`
+process: "Compras_MP"
+version: "1.0"
+description: "Modular raw materials procurement workflow coordinating Administration, External Supplier, and Raw Materials Warehouse."
+
+resources:
+  - id: "Almacen_MP"
+    name: "Raw Materials Warehouse"
+    resource_type: "warehouse"
+    capacity: 1
+  - id: "Administracion"
+    name: "Administration & Purchasing"
+    resource_type: "department"
+    capacity: 1
+  - id: "Proveedor"
+    name: "External Raw Material Supplier"
+    resource_type: "supplier"
+    capacity: 1
+
+places:
+  - { id: "c_start", name: "Requisition_Idle", place_type: "process", initial_tokens: 1 }
+  - { id: "c_po_drafted", name: "PO_Drafted_By_Admin", place_type: "process", initial_tokens: 0 }
+  - { id: "c_supplier_shipping", name: "Supplier_Shipping_MP", place_type: "process", initial_tokens: 0 }
+  - { id: "c_invoice_pending", name: "Supplier_Invoice_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "c_mp_received", name: "MP_Stored_In_Warehouse", place_type: "process", initial_tokens: 0 }
+  - { id: "c_invoice_paid", name: "Supplier_Invoice_Paid", place_type: "process", initial_tokens: 0 }
+  - { id: "c_done", name: "Procurement_Closed", place_type: "process", initial_tokens: 0, is_final: true }
+
+transitions:
+  - id: "tc_request_purchase"
+    name: "Receive_MP_Purchase_Requisition"
+    trigger: "REQUEST_PURCHASE"
+    sender_resource: "Almacen_MP"
+    receiver_resource: "Administracion"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { c_start: 1 }
+    post: { c_po_drafted: 1 }
+
+  # AND-Split: Supplier ships goods || Administration processes supplier invoice
+  - id: "tc_send_po"
+    name: "Dispatch_PO_To_Supplier_Split"
+    trigger: "SEND_PO"
+    sender_resource: "Administracion"
+    receiver_resource: "Proveedor"
+    nominal_duration: 3
+    is_controllable: true
+    pre: { c_po_drafted: 1 }
+    post: { c_supplier_shipping: 1, c_invoice_pending: 1 }
+
+  - id: "tc_deliver_mp"
+    name: "Receive_MP_At_Warehouse"
+    trigger: "MP_DELIVERED"
+    sender_resource: "Proveedor"
+    receiver_resource: "Almacen_MP"
+    nominal_duration: 18
+    is_controllable: false
+    pre: { c_supplier_shipping: 1 }
+    post: { c_mp_received: 1 }
+
+  - id: "tc_pay_supplier"
+    name: "Settle_Supplier_Invoice"
+    trigger: "PAY_SUPPLIER"
+    sender_resource: "Administracion"
+    receiver_resource: "Proveedor"
+    nominal_duration: 6
+    is_controllable: true
+    pre: { c_invoice_pending: 1 }
+    post: { c_invoice_paid: 1 }
+
+  # AND-Join: Close procurement order and signal parent workflow
+  - id: "tc_close_procurement"
+    name: "Close_Procurement_Join"
+    trigger: "CLOSE_PO"
+    sender_resource: "Almacen_MP"
+    receiver_resource: "Administracion"
+    nominal_duration: 2
+    is_controllable: true
+    target_process_trigger: "RECEIVE_MP"
+    pre: { c_mp_received: 1, c_invoice_paid: 1 }
+    post: { c_done: 1 }

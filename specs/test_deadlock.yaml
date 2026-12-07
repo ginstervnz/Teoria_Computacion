@@ -1,0 +1,51 @@
+# Intentional UNSOUND Petri Net with a deadlock branch for Phase 1 Gate testing
+name: test_unsound_deadlock
+description: Process with an inescapable deadlock state (fails Option to Complete)
+
+places:
+  - id: p_start
+    name: Start
+    place_type: process
+    initial_tokens: 1
+    is_final: false
+  - id: p_ok
+    name: Valid Path
+    place_type: process
+    initial_tokens: 0
+    is_final: false
+  - id: p_trap
+    name: Deadlock Trap
+    place_type: process
+    initial_tokens: 0
+    is_final: false
+  - id: p_end
+    name: End
+    place_type: process
+    initial_tokens: 0
+    is_final: true
+
+transitions:
+  - id: t_valid
+    name: Proceed Normally
+    trigger: GO_OK
+    nominal_duration: 5
+    pre:
+      p_start: 1
+    post:
+      p_ok: 1
+  - id: t_trap
+    name: Enter Deadlock Branch
+    trigger: GO_TRAP
+    nominal_duration: 5
+    pre:
+      p_start: 1
+    post:
+      p_trap: 1
+  - id: t_finish
+    name: Complete Process
+    trigger: FINISH
+    nominal_duration: 5
+    pre:
+      p_ok: 1
+    post:
+      p_end: 1

@@ -1,0 +1,319 @@
+# Enterprise Business Process Supervised Petri Net (SCT_PETRI)
+# Full Order-to-Delivery workflow with 8 holonic actors/resources, OR-splits,
+# parallel AND-split/AND-join synchronization, shared plant-floor resource
+# capture/release, and a Ramadge-Wonham GMEC WIP supervisor monitor.
+process: "Adquisicion_Producto_Completo"
+version: "1.0"
+description: "Complete enterprise product acquisition workflow covering stock fulfillment, make-to-order manufacturing, raw material procurement, and SCT WIP supervision."
+
+resources:
+  - id: "Client"
+    name: "External Client"
+    resource_type: "actor"
+    capacity: 1
+  - id: "Ventas"
+    name: "Sales Department"
+    resource_type: "department"
+    capacity: 1
+  - id: "Produccion"
+    name: "Production Planning"
+    resource_type: "department"
+    capacity: 1
+  - id: "Almacen_MP"
+    name: "Raw Materials Warehouse"
+    resource_type: "warehouse"
+    capacity: 1
+  - id: "Administracion"
+    name: "Administration & Purchasing"
+    resource_type: "department"
+    capacity: 1
+  - id: "Almacen_PT"
+    name: "Finished Goods Warehouse"
+    resource_type: "warehouse"
+    capacity: 1
+  - id: "Proveedor"
+    name: "External Raw Material Supplier"
+    resource_type: "supplier"
+    capacity: 1
+  - id: "Piso_Planta"
+    name: "Plant Floor Manufacturing Cell"
+    resource_type: "equipment"
+    capacity: 1
+
+places:
+  # Entry
+  - { id: "p_start", name: "Client_Quote_Request", place_type: "process", initial_tokens: 1 }
+  - { id: "p_sales_check", name: "Sales_Checking_PT_Stock", place_type: "process", initial_tokens: 0 }
+
+  # Branch A: Stock fulfillment (AND-split: Reserve PT || Client Payment)
+  - { id: "p_stock_offer", name: "Stock_Offer_Sent", place_type: "process", initial_tokens: 0 }
+  - { id: "p_reserve_pending", name: "PT_Reservation_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_payment_pending", name: "Client_Payment_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_pt_reserved", name: "PT_Reserved_In_Warehouse", place_type: "process", initial_tokens: 0 }
+  - { id: "p_payment_confirmed", name: "Payment_Verified_By_Admin", place_type: "process", initial_tokens: 0 }
+
+  # Branch B: Make-to-order (AND-split: Almacen_MP check || Piso_Planta capacity check)
+  - { id: "p_prod_eval", name: "Production_Evaluating_MTO", place_type: "process", initial_tokens: 0 }
+  - { id: "p_mp_check_pending", name: "MP_Warehouse_Check_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_floor_check_pending", name: "Plant_Floor_Check_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_po_pending", name: "Purchase_Order_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_supplier_fulfilling", name: "Supplier_Delivering_MP", place_type: "process", initial_tokens: 0 }
+  - { id: "p_mp_ready", name: "Raw_Materials_Ready", place_type: "process", initial_tokens: 0 }
+  - { id: "p_floor_ready", name: "Plant_Floor_Feasible", place_type: "process", initial_tokens: 0 }
+  - { id: "p_prod_quote_sent", name: "MTO_Quote_Sent_To_Client", place_type: "process", initial_tokens: 0 }
+  - { id: "p_prod_ordered", name: "MTO_Order_Confirmed", place_type: "process", initial_tokens: 0 }
+  - { id: "p_manufacturing", name: "Manufacturing_Active_On_Floor", place_type: "process", initial_tokens: 0 }
+  - { id: "p_transfer_pt_pending", name: "Transfer_To_PT_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_notify_client_pending", name: "Client_Notice_Pending", place_type: "process", initial_tokens: 0 }
+  - { id: "p_pt_stored", name: "Produced_Goods_In_PT", place_type: "process", initial_tokens: 0 }
+  - { id: "p_client_notified", name: "Client_Notified_Ready", place_type: "process", initial_tokens: 0 }
+
+  # Shared physical resource place (Plant Floor Machine)
+  - { id: "p_res_planta", name: "Piso_Planta_Machine_Available", place_type: "resource", initial_tokens: 1 }
+
+  # Terminal sink places
+  - { id: "p_completed", name: "Product_Delivered_To_Client", place_type: "process", initial_tokens: 0, is_final: true }
+  - { id: "p_cancelled", name: "Order_Cancelled_By_Client", place_type: "process", initial_tokens: 0, is_final: true }
+
+transitions:
+  # Entry
+  - id: "t_request_quote"
+    name: "Receive_Client_Quote_Request"
+    trigger: "REQ_QUOTE"
+    sender_resource: "Client"
+    receiver_resource: "Ventas"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { p_start: 1 }
+    post: { p_sales_check: 1 }
+
+  # --- OR-Split #1: Branch A (Finished Goods Stock Available) ---
+  - id: "t_stock_available"
+    name: "Confirm_Finished_Goods_Stock"
+    trigger: "STOCK_OK"
+    sender_resource: "Almacen_PT"
+    receiver_resource: "Ventas"
+    nominal_duration: 3
+    is_controllable: false
+    pre: { p_sales_check: 1 }
+    post: { p_stock_offer: 1 }
+
+  - id: "t_reject_stock"
+    name: "Client_Rejects_Stock_Offer"
+    trigger: "CLIENT_REJECT_STOCK"
+    sender_resource: "Client"
+    receiver_resource: "Ventas"
+    nominal_duration: 1
+    is_controllable: false
+    pre: { p_stock_offer: 1 }
+    post: { p_cancelled: 1 }
+
+  # AND-Split #1: Parallel PT reservation + Client payment
+  - id: "t_accept_stock"
+    name: "Client_Accepts_Stock_Offer_Split"
+    trigger: "CLIENT_ACCEPT_STOCK"
+    sender_resource: "Client"
+    receiver_resource: "Ventas"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { p_stock_offer: 1 }
+    post: { p_reserve_pending: 1, p_payment_pending: 1 }
+
+  - id: "t_reserve_pt"
+    name: "Reserve_Finished_Goods"
+    trigger: "RESERVE_PT"
+    sender_resource: "Ventas"
+    receiver_resource: "Almacen_PT"
+    nominal_duration: 5
+    is_controllable: true
+    pre: { p_reserve_pending: 1 }
+    post: { p_pt_reserved: 1 }
+
+  - id: "t_confirm_payment"
+    name: "Verify_Client_Payment"
+    trigger: "PAYMENT_OK"
+    sender_resource: "Client"
+    receiver_resource: "Administracion"
+    nominal_duration: 10
+    is_controllable: false
+    pre: { p_payment_pending: 1 }
+    post: { p_payment_confirmed: 1 }
+
+  # AND-Join #1: Deliver from Finished Goods stock
+  - id: "t_deliver_from_stock"
+    name: "Deliver_From_Stock_Join"
+    trigger: "DELIVER_STOCK"
+    sender_resource: "Almacen_PT"
+    receiver_resource: "Client"
+    nominal_duration: 15
+    is_controllable: true
+    pre: { p_pt_reserved: 1, p_payment_confirmed: 1 }
+    post: { p_completed: 1 }
+
+  # --- OR-Split #1: Branch B (Out of Stock -> Make-to-Order) ---
+  - id: "t_stock_empty"
+    name: "Report_Out_Of_Stock"
+    trigger: "STOCK_EMPTY"
+    sender_resource: "Almacen_PT"
+    receiver_resource: "Produccion"
+    nominal_duration: 3
+    is_controllable: false
+    pre: { p_sales_check: 1 }
+    post: { p_prod_eval: 1 }
+
+  # AND-Split #2: Parallel check to Raw Materials Warehouse + Plant Floor
+  - id: "t_eval_split"
+    name: "Dispatch_Parallel_Feasibility_Check"
+    trigger: "START_FEASIBILITY"
+    sender_resource: "Produccion"
+    receiver_resource: "Almacen_MP"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { p_prod_eval: 1 }
+    post: { p_mp_check_pending: 1, p_floor_check_pending: 1 }
+
+  # Sub-branch B1a: Raw Materials available in Almacen_MP
+  - id: "t_mp_available"
+    name: "Confirm_Raw_Materials_Available"
+    trigger: "MP_OK"
+    sender_resource: "Almacen_MP"
+    receiver_resource: "Produccion"
+    nominal_duration: 4
+    is_controllable: false
+    pre: { p_mp_check_pending: 1 }
+    post: { p_mp_ready: 1 }
+
+  # Sub-branch B1b: Raw Materials missing -> Purchase Order to Proveedor via Administracion
+  - id: "t_mp_missing"
+    name: "Request_MP_Procurement"
+    trigger: "MP_EMPTY"
+    sender_resource: "Almacen_MP"
+    receiver_resource: "Administracion"
+    nominal_duration: 3
+    is_controllable: false
+    target_process_trigger: "Compras_MP:REQUEST_PURCHASE"
+    pre: { p_mp_check_pending: 1 }
+    post: { p_po_pending: 1 }
+
+  - id: "t_issue_po"
+    name: "Issue_Purchase_Order_To_Supplier"
+    trigger: "ISSUE_PO"
+    sender_resource: "Administracion"
+    receiver_resource: "Proveedor"
+    nominal_duration: 5
+    is_controllable: true
+    pre: { p_po_pending: 1 }
+    post: { p_supplier_fulfilling: 1 }
+
+  - id: "t_receive_mp"
+    name: "Receive_Purchased_MP_At_Warehouse"
+    trigger: "RECEIVE_MP"
+    sender_resource: "Proveedor"
+    receiver_resource: "Almacen_MP"
+    nominal_duration: 20
+    is_controllable: false
+    pre: { p_supplier_fulfilling: 1 }
+    post: { p_mp_ready: 1 }
+
+  # Sub-branch B2: Plant Floor capacity confirmation
+  - id: "t_floor_capacity_ok"
+    name: "Confirm_Plant_Floor_Capacity"
+    trigger: "FLOOR_CAP_OK"
+    sender_resource: "Piso_Planta"
+    receiver_resource: "Produccion"
+    nominal_duration: 6
+    is_controllable: false
+    pre: { p_floor_check_pending: 1 }
+    post: { p_floor_ready: 1 }
+
+  # AND-Join #2: Both MP and Plant Floor feasibility confirmed
+  - id: "t_send_prod_quote"
+    name: "Send_MTO_Quote_Join"
+    trigger: "SEND_PROD_QUOTE"
+    sender_resource: "Produccion"
+    receiver_resource: "Ventas"
+    nominal_duration: 4
+    is_controllable: true
+    pre: { p_mp_ready: 1, p_floor_ready: 1 }
+    post: { p_prod_quote_sent: 1 }
+
+  - id: "t_reject_prod"
+    name: "Client_Rejects_MTO_Quote"
+    trigger: "CLIENT_REJECT_PROD"
+    sender_resource: "Client"
+    receiver_resource: "Ventas"
+    nominal_duration: 1
+    is_controllable: false
+    pre: { p_prod_quote_sent: 1 }
+    post: { p_cancelled: 1 }
+
+  - id: "t_accept_prod"
+    name: "Client_Accepts_MTO_Quote"
+    trigger: "CLIENT_ACCEPT_PROD"
+    sender_resource: "Client"
+    receiver_resource: "Ventas"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { p_prod_quote_sent: 1 }
+    post: { p_prod_ordered: 1 }
+
+  # Shared Resource Capture (p_res_planta) + SCT Monitor controlled entry
+  - id: "t_start_manufacturing"
+    name: "Capture_Plant_Floor_And_Manufacture"
+    trigger: "START_MFG"
+    sender_resource: "Almacen_MP"
+    receiver_resource: "Piso_Planta"
+    nominal_duration: 10
+    is_controllable: true
+    pre: { p_prod_ordered: 1, p_res_planta: 1 }
+    post: { p_manufacturing: 1 }
+
+  # Resource Release (p_res_planta) + AND-Split #3 (Store PT || Notify Client)
+  - id: "t_finish_manufacturing"
+    name: "Finish_Manufacturing_And_Release_Floor"
+    trigger: "FINISH_MFG"
+    sender_resource: "Piso_Planta"
+    receiver_resource: "Almacen_PT"
+    nominal_duration: 45
+    is_controllable: false
+    pre: { p_manufacturing: 1 }
+    post: { p_res_planta: 1, p_transfer_pt_pending: 1, p_notify_client_pending: 1 }
+
+  - id: "t_store_pt"
+    name: "Store_Produced_Goods_In_PT"
+    trigger: "STORE_PT"
+    sender_resource: "Produccion"
+    receiver_resource: "Almacen_PT"
+    nominal_duration: 5
+    is_controllable: true
+    pre: { p_transfer_pt_pending: 1 }
+    post: { p_pt_stored: 1 }
+
+  - id: "t_notify_client"
+    name: "Notify_Client_Order_Ready"
+    trigger: "NOTIFY_CLIENT"
+    sender_resource: "Ventas"
+    receiver_resource: "Client"
+    nominal_duration: 2
+    is_controllable: true
+    pre: { p_notify_client_pending: 1 }
+    post: { p_client_notified: 1 }
+
+  # AND-Join #3: Final delivery to Client
+  - id: "t_deliver_produced"
+    name: "Deliver_Manufactured_Product_Join"
+    trigger: "DELIVER_PRODUCED"
+    sender_resource: "Almacen_PT"
+    receiver_resource: "Client"
+    nominal_duration: 15
+    is_controllable: true
+    pre: { p_pt_stored: 1, p_client_notified: 1 }
+    post: { p_completed: 1 }
+
+# Ramadge-Wonham / Moody-Antsaklis GMEC Supervisory Constraint
+constraints:
+  - id: "P_sup_wip_floor_limit"
+    description: "SCT WIP Cap: at most 1 active manufacturing lot on Piso_Planta (M(p_manufacturing) <= 1)"
+    weights:
+      p_manufacturing: 1
+    bound: 1

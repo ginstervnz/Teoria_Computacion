@@ -1,0 +1,56 @@
+# Chomsky Type 3 (DFA) Specification: Bank Credit Approval Workflow
+# Formal 5-tuple: A = (Q, Sigma, delta, q0, F)
+id: "Credit_Approval_DFA"
+name: "Bank_Credit_Approval"
+version: "1.0"
+description: "Deterministic Finite Automaton modeling a bank credit review and approval lifecycle."
+
+initial_state: "q0_idle"
+
+states:
+  - id: "q0_idle"
+    marked: false
+  - id: "q1_submitted"
+    marked: false
+  - id: "q2_under_review"
+    marked: false
+  - id: "q3_approved"
+    marked: true
+  - id: "q4_rejected"
+    marked: true
+  - id: "q5_revision_requested"
+    marked: false
+
+events:
+  - id: "submit_application"
+    controllable: true
+  - id: "evaluate_risk"
+    controllable: true
+  - id: "approve_credit"
+    controllable: true
+  - id: "reject_credit"
+    controllable: true
+  - id: "request_revision"
+    controllable: false
+  - id: "resubmit_docs"
+    controllable: true
+
+transitions:
+  - from: "q0_idle"
+    event: "submit_application"
+    to: "q1_submitted"
+  - from: "q1_submitted"
+    event: "evaluate_risk"
+    to: "q2_under_review"
+  - from: "q2_under_review"
+    event: "approve_credit"
+    to: "q3_approved"
+  - from: "q2_under_review"
+    event: "reject_credit"
+    to: "q4_rejected"
+  - from: "q2_under_review"
+    event: "request_revision"
+    to: "q5_revision_requested"
+  - from: "q5_revision_requested"
+    event: "resubmit_docs"
+    to: "q1_submitted"

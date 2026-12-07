@@ -1,0 +1,39 @@
+services:
+  engine_db:
+    image: mysql:8.0
+    container_name: workflow_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: workflow_engine
+      MYSQL_USER: engine_user
+      MYSQL_PASSWORD: engine_password
+    ports:
+      - "3307:3306"
+    volumes:
+      - engine_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  engine_ui:
+    build: .
+    container_name: workflow_ui
+    depends_on:
+      engine_db:
+        condition: service_healthy
+    environment:
+      WORKFLOW_DB_HOST: engine_db
+      WORKFLOW_DB_PORT: 3306
+      WORKFLOW_DB_USER: engine_user
+      WORKFLOW_DB_PASSWORD: engine_password
+      WORKFLOW_DB_NAME: workflow_engine
+    ports:
+      - "8501:8501"
+    volumes:
+      # Live-mount repository root as the `unified_engine` package for hot reload
+      - .:/app/unified_engine
+
+volumes:
+  engine_db_data:

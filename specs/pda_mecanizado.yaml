@@ -1,0 +1,94 @@
+# Chomsky Type 2 (PDA) Specification: CNC Machining Station with Nested Sub-Processes
+# Formal 7-tuple: P = (Q, Sigma, Gamma, delta, q0, Z0, F)
+id: "CNC_Machining_PDA"
+name: "CNC_Machining_Station_Subprocesses"
+version: "1.0"
+description: "Pushdown Automaton enforcing nested LIFO sub-process contexts (roughing, tool change, finishing)."
+
+initial_state: "IDLE"
+initial_stack_symbol: "Z0"
+stack_alphabet:
+  - "Z0"
+  - "CTX_ROUGHING"
+  - "CTX_TOOL_CHANGE"
+  - "CTX_FINISHING"
+
+states:
+  - id: "IDLE"
+    marked: false
+  - id: "ROUGHING"
+    marked: false
+  - id: "TOOL_CHANGE"
+    marked: false
+  - id: "ROUGHING_DONE"
+    marked: false
+  - id: "FINISHING"
+    marked: false
+  - id: "COMPLETED"
+    marked: true
+
+events:
+  - id: "start_roughing"
+    controllable: true
+  - id: "request_tool_change"
+    controllable: true
+  - id: "tool_ready"
+    controllable: false
+  - id: "finish_roughing"
+    controllable: false
+  - id: "start_finishing"
+    controllable: true
+  - id: "finish_finishing"
+    controllable: false
+  - id: "dispatch_part"
+    controllable: true
+
+transitions:
+  # 1. PUSH level-1 context: Roughing onto Z0
+  - from: "IDLE"
+    event: "start_roughing"
+    stack_top: "Z0"
+    to: "ROUGHING"
+    push: ["CTX_ROUGHING", "Z0"]
+
+  # 2. PUSH level-2 nested context: Tool change inside Roughing
+  - from: "ROUGHING"
+    event: "request_tool_change"
+    stack_top: "CTX_ROUGHING"
+    to: "TOOL_CHANGE"
+    push: ["CTX_TOOL_CHANGE", "CTX_ROUGHING"]
+
+  # 3. POP level-2 context: Resume Roughing
+  - from: "TOOL_CHANGE"
+    event: "tool_ready"
+    stack_top: "CTX_TOOL_CHANGE"
+    to: "ROUGHING"
+    push: []
+
+  # 4. POP level-1 context: Close Roughing, exposing Z0
+  - from: "ROUGHING"
+    event: "finish_roughing"
+    stack_top: "CTX_ROUGHING"
+    to: "ROUGHING_DONE"
+    push: []
+
+  # 5. PUSH level-1 context: Finishing onto Z0
+  - from: "ROUGHING_DONE"
+    event: "start_finishing"
+    stack_top: "Z0"
+    to: "FINISHING"
+    push: ["CTX_FINISHING", "Z0"]
+
+  # 6. POP level-1 context: Close Finishing, restoring [Z0]
+  - from: "FINISHING"
+    event: "finish_finishing"
+    stack_top: "CTX_FINISHING"
+    to: "ROUGHING_DONE"
+    push: []
+
+  # 7. Dispatch only permitted when LIFO stack is balanced back to [Z0]
+  - from: "ROUGHING_DONE"
+    event: "dispatch_part"
+    stack_top: "Z0"
+    to: "COMPLETED"
+    push: ["Z0"]

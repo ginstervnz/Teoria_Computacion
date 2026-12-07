@@ -1,0 +1,93 @@
+# Modular Supervised Petri Net (SCT_PETRI): Plant Floor Manufacturing Cell
+# Models parallel machine-resource supervision (R1, R2) preventing circular deadlock
+# via Moody & Antsaklis GMEC synthesis: M(p_lineA_active) + M(p_lineB_active) <= 1.
+process: "Produccion_Celda_SCT"
+version: "1.0"
+description: "Dual-line plant floor cell with shared machines and Ramadge-Wonham GMEC deadlock-prevention monitor."
+
+resources:
+  - id: "Produccion"
+    name: "Production Planning"
+    resource_type: "department"
+    capacity: 1
+  - id: "Piso_Planta"
+    name: "Plant Floor Cell"
+    resource_type: "equipment"
+    capacity: 1
+  - id: "Almacen_PT"
+    name: "Finished Goods Warehouse"
+    resource_type: "warehouse"
+    capacity: 1
+  - id: "R1_CNC"
+    name: "Shared CNC Lathe R1"
+    resource_type: "equipment"
+    capacity: 1
+  - id: "R2_PRESS"
+    name: "Shared Hydraulic Press R2"
+    resource_type: "equipment"
+    capacity: 1
+
+places:
+  - { id: "p_A0", name: "Line_A_Waiting", place_type: "process", initial_tokens: 1 }
+  - { id: "p_A1", name: "Line_A_Holding_R1", place_type: "process", initial_tokens: 0 }
+  - { id: "p_A_fin", name: "Line_A_Completed", place_type: "process", initial_tokens: 0, is_final: true }
+  - { id: "p_B0", name: "Line_B_Waiting", place_type: "process", initial_tokens: 1 }
+  - { id: "p_B1", name: "Line_B_Holding_R2", place_type: "process", initial_tokens: 0 }
+  - { id: "p_B_fin", name: "Line_B_Completed", place_type: "process", initial_tokens: 0, is_final: true }
+  - { id: "R1_CNC", name: "CNC_R1_Available", place_type: "resource", initial_tokens: 1 }
+  - { id: "R2_PRESS", name: "Press_R2_Available", place_type: "resource", initial_tokens: 1 }
+
+final_marking:
+  p_A_fin: 1
+  p_B_fin: 1
+  R1_CNC: 1
+  R2_PRESS: 1
+
+transitions:
+  - id: "t_A1"
+    name: "Line_A_Acquire_CNC_R1"
+    trigger: "START_LINE_A"
+    sender_resource: "Produccion"
+    receiver_resource: "R1_CNC"
+    nominal_duration: 10
+    is_controllable: true
+    pre: { p_A0: 1, R1_CNC: 1 }
+    post: { p_A1: 1 }
+
+  - id: "t_A2"
+    name: "Line_A_Finish_On_Press_R2"
+    trigger: "FINISH_LINE_A"
+    sender_resource: "R1_CNC"
+    receiver_resource: "Almacen_PT"
+    nominal_duration: 15
+    is_controllable: true
+    pre: { p_A1: 1, R2_PRESS: 1 }
+    post: { p_A_fin: 1, R1_CNC: 1, R2_PRESS: 1 }
+
+  - id: "t_B1"
+    name: "Line_B_Acquire_Press_R2"
+    trigger: "START_LINE_B"
+    sender_resource: "Produccion"
+    receiver_resource: "R2_PRESS"
+    nominal_duration: 12
+    is_controllable: true
+    pre: { p_B0: 1, R2_PRESS: 1 }
+    post: { p_B1: 1 }
+
+  - id: "t_B2"
+    name: "Line_B_Finish_On_CNC_R1"
+    trigger: "FINISH_LINE_B"
+    sender_resource: "R2_PRESS"
+    receiver_resource: "Almacen_PT"
+    nominal_duration: 10
+    is_controllable: true
+    pre: { p_B1: 1, R1_CNC: 1 }
+    post: { p_B_fin: 1, R1_CNC: 1, R2_PRESS: 1 }
+
+constraints:
+  - id: "P_sup_deadlock_R1_R2"
+    description: "Ramadge-Wonham deadlock avoidance: M(p_A1) + M(p_B1) <= 1"
+    weights:
+      p_A1: 1
+      p_B1: 1
+    bound: 1
