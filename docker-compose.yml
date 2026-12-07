@@ -1,3 +1,5 @@
+name: unified_engine
+
 services:
   engine_db:
     image: mysql:8.0
