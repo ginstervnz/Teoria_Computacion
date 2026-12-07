@@ -15,6 +15,7 @@ Ejecución:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import importlib.util
 from pathlib import Path
 import re
 import sys
@@ -25,6 +26,17 @@ PACKAGE_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = PACKAGE_DIR.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+
+if PACKAGE_DIR.name != "unified_engine" and "unified_engine" not in sys.modules:
+    _pkg_spec = importlib.util.spec_from_file_location(
+        "unified_engine",
+        PACKAGE_DIR / "__init__.py",
+        submodule_search_locations=[str(PACKAGE_DIR)],
+    )
+    if _pkg_spec and _pkg_spec.loader:
+        _pkg_mod = importlib.util.module_from_spec(_pkg_spec)
+        sys.modules["unified_engine"] = _pkg_mod
+        _pkg_spec.loader.exec_module(_pkg_mod)
 
 from unified_engine import (
     DFA,
@@ -42,13 +54,29 @@ from unified_engine import (
     init_db,
 )
 
+try:
+    from unified_engine.interfaces.i18n import (
+        DEFAULT_LANG,
+        LANGUAGE_LABELS,
+        PHASE_KEYS,
+        SUPPORTED_LANGUAGES,
+        translate,
+    )
+except ImportError:
+    from interfaces.i18n import (
+        DEFAULT_LANG,
+        LANGUAGE_LABELS,
+        PHASE_KEYS,
+        SUPPORTED_LANGUAGES,
+        translate,
+    )
+
 SPECS_DIR = PACKAGE_DIR / "specs"
 
-PHASES = [
-    "1. Knowledge Base (Load & Verify)",
-    "2. Order Management (Spawn & Resume)",
-    "3. Live Execution & Diagnostics",
-]
+
+def t(key: str, **kwargs: Any) -> str:
+    """Devuelve el texto traducido según el idioma activo en `st.session_state['lang']`."""
+    return translate(key, lang=st.session_state.get("lang", DEFAULT_LANG), **kwargs)
 
 
 # =============================================================================
@@ -345,23 +373,24 @@ def render_last_step_card(step: dict[str, Any] | None) -> None:
         handoff = ""
         if step.get("sender_resource") or step.get("receiver_resource"):
             handoff = (
-                f"<br/><strong>Resource Handoff:</strong> "
+                f"<br/><strong>{t('card_resource_handoff')}</strong> "
                 f"<code>{step.get('sender_resource') or '-'}</code> &rarr; "
                 f"<code>{step.get('receiver_resource') or '-'}</code>"
             )
         chained = ""
         if step.get("spawned_child_order_id"):
             chained = (
-                f"<br/><strong>Chained Child Order Spawned:</strong> "
+                f"<br/><strong>{t('card_chained_child')}</strong> "
                 f"<code>#{step['spawned_child_order_id']}</code> "
                 f"(trigger <code>{step.get('target_process_trigger')}</code>)"
             )
+        none_txt = t("none_value")
         st.markdown(
             f'<div class="delta-card">'
-            f"<strong>State Equation (M<sub>k+1</sub> = M<sub>k</sub> + C &middot; u<sub>k</sub>):</strong> "
-            f"Fired <code>{step['fired_symbol']}</code> (trigger <code>{step['trigger']}</code>)<br/>"
-            f"<strong>Consumed:</strong> {', '.join(consumed) or 'None'} &nbsp;|&nbsp; "
-            f"<strong>Produced:</strong> {', '.join(produced) or 'None'}"
+            f"<strong>{t('card_state_equation')}</strong> "
+            f"{t('card_fired')} <code>{step['fired_symbol']}</code> (trigger <code>{step['trigger']}</code>)<br/>"
+            f"<strong>{t('card_consumed')}</strong> {', '.join(consumed) or none_txt} &nbsp;|&nbsp; "
+            f"<strong>{t('card_produced')}</strong> {', '.join(produced) or none_txt}"
             f"{handoff}{chained}"
             f"</div>",
             unsafe_allow_html=True,
@@ -370,10 +399,10 @@ def render_last_step_card(step: dict[str, Any] | None) -> None:
         d = step.get("delta", {})
         st.markdown(
             f'<div class="delta-card">'
-            f"<strong>PDA Transition (&delta;):</strong> "
+            f"<strong>{t('card_pda_transition')}</strong> "
             f"<code>{d.get('from')}</code> --(<code>{step['fired_symbol']}</code>)--> <code>{d.get('to')}</code><br/>"
-            f"<strong>LIFO Stack Op (&Gamma;):</strong> popped <code>{d.get('popped')}</code>, "
-            f"pushed <code>{d.get('pushed')}</code> &rarr; <code>{step['current_config'].get('stack')}</code>"
+            f"<strong>{t('card_lifo_stack_op')}</strong> {t('card_popped')} <code>{d.get('popped')}</code>, "
+            f"{t('card_pushed')} <code>{d.get('pushed')}</code> &rarr; <code>{step['current_config'].get('stack')}</code>"
             f"</div>",
             unsafe_allow_html=True,
         )
@@ -381,7 +410,7 @@ def render_last_step_card(step: dict[str, Any] | None) -> None:
         d = step.get("delta", {})
         st.markdown(
             f'<div class="delta-card">'
-            f"<strong>DFA Transition (&delta;):</strong> "
+            f"<strong>{t('card_dfa_transition')}</strong> "
             f"&delta;(<code>{d.get('from')}</code>, <code>{step['fired_symbol']}</code>) = <code>{d.get('to')}</code>"
             f"</div>",
             unsafe_allow_html=True,
@@ -396,7 +425,7 @@ def render_last_step_card(step: dict[str, Any] | None) -> None:
 def select_order_and_jump(order_id: int) -> None:
     """Selecciona una orden, limpia avisos transitorios y navega directamente a la Fase 3."""
     st.session_state.active_order_id = int(order_id)
-    st.session_state.nav_phase = PHASES[2]
+    st.session_state.nav_phase = PHASE_KEYS[2]
     st.session_state.last_step = None
     st.session_state.batch_result = None
     st.session_state.exec_error = None
@@ -404,54 +433,73 @@ def select_order_and_jump(order_id: int) -> None:
 
 
 def render_sidebar(engine: WorkflowEngine) -> str:
-    """Renderiza la navegación por estado del ciclo de vida y el selector rápido de órdenes."""
-    if "nav_phase" not in st.session_state:
-        st.session_state.nav_phase = PHASES[0]
+    """Renderiza el selector de idioma, navegación por estado y selector rápido de órdenes."""
+    if "lang" not in st.session_state or st.session_state.lang not in SUPPORTED_LANGUAGES:
+        st.session_state.lang = DEFAULT_LANG
+    if "nav_phase" not in st.session_state or st.session_state.nav_phase not in PHASE_KEYS:
+        st.session_state.nav_phase = PHASE_KEYS[0]
 
     with st.sidebar:
-        st.markdown("### Workflow Engine")
-        st.caption("DFA · PDA · Petri Net · SCT")
+        st.markdown(t("sidebar_title"))
+        st.caption(t("sidebar_subtitle"))
+
+        chosen_lang = st.radio(
+            t("language_selector"),
+            options=list(SUPPORTED_LANGUAGES),
+            index=SUPPORTED_LANGUAGES.index(st.session_state.lang),
+            format_func=lambda code: LANGUAGE_LABELS[code],
+            horizontal=True,
+        )
+        if chosen_lang != st.session_state.lang:
+            st.session_state.lang = chosen_lang
+            st.rerun()
+
         st.divider()
 
         chosen_phase = st.radio(
-            "Lifecycle Phase",
-            options=PHASES,
-            index=PHASES.index(st.session_state.nav_phase),
+            t("lifecycle_phase"),
+            options=PHASE_KEYS,
+            index=PHASE_KEYS.index(st.session_state.nav_phase),
+            format_func=lambda phase_key: t(phase_key),
         )
         if chosen_phase != st.session_state.nav_phase:
             st.session_state.nav_phase = chosen_phase
             st.rerun()
 
         st.divider()
-        st.markdown("#### Quick Order Switcher")
+        st.markdown(t("quick_order_switcher"))
         orders = engine.list_orders(limit=50)
         if not orders:
-            st.caption("No persisted orders yet.")
+            st.caption(t("no_persisted_orders_yet"))
         else:
-            id_map: dict[str, int | None] = {"— Select an order —": None}
-            for o in orders:
-                p_tag = f" (Parent #{o['parent_order_id']})" if o["parent_order_id"] else ""
-                lbl = f"#{o['id']}{p_tag} · {o['process_name']} [{o['status']}]"
-                id_map[lbl] = int(o["id"])
-
-            labels = list(id_map.keys())
+            order_by_id: dict[int, dict[str, Any]] = {int(o["id"]): o for o in orders}
+            order_ids: list[int | None] = [None] + list(order_by_id.keys())
             current_id = st.session_state.get("active_order_id")
-            current_idx = next(
-                (i for i, lbl in enumerate(labels) if id_map[lbl] == current_id),
-                0,
-            )
-            chosen_lbl = st.selectbox(
-                "Jump directly to order",
-                options=labels,
+            current_idx = order_ids.index(current_id) if current_id in order_ids else 0
+
+            def _fmt_quick_order(oid: int | None) -> str:
+                if oid is None:
+                    return t("select_an_order")
+                o = order_by_id[oid]
+                p_tag = (
+                    t("parent_tag", parent_id=o["parent_order_id"])
+                    if o["parent_order_id"]
+                    else ""
+                )
+                return f"#{o['id']}{p_tag} · {o['process_name']} [{o['status']}]"
+
+            chosen_id = st.selectbox(
+                t("jump_directly_to_order"),
+                options=order_ids,
                 index=current_idx,
+                format_func=_fmt_quick_order,
                 label_visibility="collapsed",
             )
-            chosen_id = id_map[chosen_lbl]
             if chosen_id is not None and chosen_id != current_id:
                 select_order_and_jump(chosen_id)
 
         st.divider()
-        st.caption("MySQL Status: Connected (`workflow_engine`)")
+        st.caption(t("mysql_connected"))
 
     return st.session_state.nav_phase
 
@@ -460,7 +508,10 @@ def render_sidebar(engine: WorkflowEngine) -> str:
 # INICIALIZACIÓN DE PÁGINA Y FACHADA DEL MOTOR
 # =============================================================================
 
-st.set_page_config(page_title="Unified Formal Workflow Engine", layout="wide")
+if "lang" not in st.session_state or st.session_state.lang not in SUPPORTED_LANGUAGES:
+    st.session_state.lang = DEFAULT_LANG
+
+st.set_page_config(page_title=t("page_title"), layout="wide")
 inject_custom_css()
 
 engine = WorkflowEngine()
@@ -475,45 +526,39 @@ if "db_initialized" not in st.session_state:
         st.session_state.db_error = str(exc)
 
 if not st.session_state.get("db_initialized"):
-    st.title("Unified Formal Workflow Engine")
-    st.error(
-        f"Cannot connect to MySQL (`workflow_engine`): {st.session_state.get('db_error')}\n\n"
-        "Start Docker (`docker compose up -d`) or configure "
-        "`WORKFLOW_DB_HOST`, `WORKFLOW_DB_PORT`, `WORKFLOW_DB_USER`, `WORKFLOW_DB_PASSWORD`."
-    )
-    if st.button("Retry Database Connection"):
+    st.title(t("app_title"))
+    st.error(t("db_connect_error", error=st.session_state.get("db_error")))
+    if st.button(t("retry_db_btn")):
         st.session_state.pop("db_initialized", None)
         st.rerun()
     st.stop()
 
 active_phase = render_sidebar(engine)
-st.title("Unified Formal Workflow Engine")
+st.title(t("app_title"))
 
 
 # =============================================================================
 # FASE 1: BASE DE CONOCIMIENTO (CARGA, VALIDACIÓN, VERIFICACIÓN Y CERTIFICACIÓN)
 # =============================================================================
 
-if active_phase == PHASES[0]:
-    st.subheader("Phase 1 — Deploy-Time Verification & Certification Gate")
-    st.caption(
-        "Specifications pass through Two-Level Validation, Ramadge-Wonham SCT Synthesis, "
-        "BFS Soundness Analysis, and CPM Lead Time computation. Unsound nets are blocked before MySQL."
-    )
+if active_phase == PHASE_KEYS[0]:
+    st.subheader(t("phase1_subheader"))
+    st.caption(t("phase1_caption"))
 
     col_src, col_res = st.columns([1.1, 1.4])
 
     with col_src:
         with st.container(border=True):
             source_mode = st.radio(
-                "Specification Source",
-                options=["Workspace / Specs Library", "Upload YAML File"],
+                t("spec_source"),
+                options=["workspace", "upload"],
+                format_func=lambda m: t(f"spec_source_{m}"),
                 horizontal=True,
             )
 
             selected_path: Path | None = None
             uploaded_file = None
-            if source_mode == "Workspace / Specs Library":
+            if source_mode == "workspace":
                 spec_paths = list_available_specs()
                 if spec_paths:
                     labels = [str(p.relative_to(ROOT_DIR)) for p in spec_paths]
@@ -521,18 +566,18 @@ if active_phase == PHASES[0]:
                         (i for i, lbl in enumerate(labels) if "adquisicion_producto_completo" in lbl),
                         0,
                     )
-                    chosen_lbl = st.selectbox("Select YAML Specification", labels, index=default_i)
+                    chosen_lbl = st.selectbox(t("select_yaml_spec"), labels, index=default_i)
                     selected_path = ROOT_DIR / chosen_lbl
                 else:
-                    st.warning("No YAML specification files found.")
+                    st.warning(t("no_yaml_found"))
             else:
-                uploaded_file = st.file_uploader("Upload `.yaml` / `.yml` model", type=["yaml", "yml"])
+                uploaded_file = st.file_uploader(t("upload_yaml_label"), type=["yaml", "yml"])
 
-            if st.button("Validate, Verify Soundness & Certify to MySQL", type="primary", use_container_width=True):
+            if st.button(t("certify_btn"), type="primary", use_container_width=True):
                 try:
-                    if source_mode == "Upload YAML File":
+                    if source_mode == "upload":
                         if uploaded_file is None:
-                            st.warning("Please upload a YAML file first.")
+                            st.warning(t("upload_yaml_warning"))
                         else:
                             raw_yaml = uploaded_file.getvalue().decode("utf-8")
                             stem = Path(uploaded_file.name).stem
@@ -562,59 +607,76 @@ if active_phase == PHASES[0]:
             status_code, payload = kb_state
             if status_code == "PASS":
                 st.success(
-                    f"PASS — Certified `{payload['name']}` ({payload['formalism_type']}) "
-                    f"as Process ID `#{payload['process_id']}` in MySQL."
+                    t(
+                        "kb_pass",
+                        name=payload["name"],
+                        formalism_type=payload["formalism_type"],
+                        process_id=payload["process_id"],
+                    )
                 )
                 if payload.get("soundness"):
                     s = payload["soundness"]
                     cp = payload["critical_path"]
                     k1, k2, k3, k4 = st.columns(4)
-                    k1.metric("States |R(M0)|", s["reachable_states"])
-                    k2.metric("1-Safe", "Yes" if s["is_safe"] else f"No (k={s['max_tokens']})")
-                    k3.metric("Dead Trans (L0)", len(s["dead_transitions"]))
-                    k4.metric("Nominal Lead Time", f"{cp['lead_time']:.1f} min")
+                    k1.metric(t("metric_states"), s["reachable_states"])
+                    k2.metric(
+                        t("metric_1safe"),
+                        t("yes") if s["is_safe"] else t("no_k_safe", max_tokens=s["max_tokens"]),
+                    )
+                    k3.metric(t("metric_dead_trans"), len(s["dead_transitions"]))
+                    k4.metric(t("metric_nominal_lead"), f"{cp['lead_time']:.1f} min")
 
                     if cp.get("critical_transitions"):
-                        st.caption(f"**Critical Path:** `{' → '.join(cp['critical_transitions'])}`")
+                        st.caption(
+                            t(
+                                "caption_critical_path",
+                                path=" → ".join(cp["critical_transitions"]),
+                            )
+                        )
                     if s.get("p_invariants"):
-                        st.caption(f"**P-Invariants:** {', '.join(f'`{inv}`' for inv in s['p_invariants'])}")
+                        st.caption(
+                            t(
+                                "caption_p_invariants",
+                                invariants=", ".join(f"`{inv}`" for inv in s["p_invariants"]),
+                            )
+                        )
                 if payload.get("warnings"):
                     for w in payload["warnings"]:
                         st.warning(w)
             elif status_code == "FAIL_SOUNDNESS":
-                st.error("FAIL — Deploy-Time Soundness Gate Rejected Model (NOT Saved to MySQL)")
+                st.error(t("kb_fail_soundness"))
                 for e in payload["errors"]:
                     st.write(f"- {e}")
-                with st.expander("Inspect Soundness Diagnostics"):
+                with st.expander(t("inspect_soundness_diag")):
                     st.json(payload["soundness"])
             elif status_code == "FAIL_SCT":
-                st.error("FAIL — Ramadge-Wonham SCT Admissibility Violation (NOT Saved to MySQL)")
+                st.error(t("kb_fail_sct"))
                 for e in payload["errors"]:
                     st.write(f"- {e}")
             elif status_code == "FAIL_VALIDATION":
-                st.error(f"FAIL — {payload['level']} Validation Error (NOT Saved to MySQL)")
+                st.error(t("kb_fail_validation", level=payload["level"]))
                 for e in payload["errors"]:
                     st.write(f"- {e}")
             else:
-                st.error(f"FAIL — {payload['errors'][0]}")
+                st.error(t("kb_fail_other", error=payload["errors"][0]))
         else:
-            st.info("Select a YAML specification on the left and run the certification gate.")
+            st.info(t("kb_select_info"))
 
     st.divider()
-    st.subheader("Certified Models Stored in MySQL (`process_definitions`)")
+    st.subheader(t("certified_models_subheader"))
     certified_models = engine.list_process_definitions()
     if certified_models:
         st.dataframe(certified_models, use_container_width=True, hide_index=True)
     else:
-        st.info("No certified process definitions in MySQL yet. Certify a specification above.")
+        st.info(t("no_certified_models"))
 
 
 # =============================================================================
 # FASE 2: GESTIÓN DE ÓRDENES (INSTANCIACIÓN Y REANUDACIÓN DESDE MYSQL)
 # =============================================================================
 
-elif active_phase == PHASES[1]:
-    st.subheader("Phase 2 — Spawn New Order or Resume Persisted Instance")
+elif active_phase == PHASE_KEYS[1]:
+    st.subheader(t("phase2_subheader"))
     certified_models = engine.list_process_definitions()
     persisted_orders = engine.list_orders(limit=100)
 
@@ -622,57 +684,75 @@ elif active_phase == PHASES[1]:
 
     with col_spawn:
         with st.container(border=True):
-            st.markdown("#### Spawn New Order")
+            st.markdown(t("spawn_new_order_hdr"))
             if not certified_models:
-                st.info("Certify at least one model in Phase 1 before spawning an order.")
+                st.info(t("certify_first_info"))
             else:
-                model_opts = {
-                    f"#{m['id']} | {m['name']} ({m['formalism_type']}) v{m['version']}": m["id"]
-                    for m in certified_models
+                models_by_id = {int(m["id"]): m for m in certified_models}
+                chosen_proc_id = st.selectbox(
+                    t("certified_proc_def_label"),
+                    options=list(models_by_id.keys()),
+                    format_func=lambda mid: (
+                        f"#{models_by_id[mid]['id']} | {models_by_id[mid]['name']} "
+                        f"({models_by_id[mid]['formalism_type']}) v{models_by_id[mid]['version']}"
+                    ),
+                )
+
+                active_parents_by_id = {
+                    int(o["id"]): o
+                    for o in persisted_orders
+                    if o["status"] == OrderStatus.ACTIVE
                 }
-                chosen_model_lbl = st.selectbox("Certified Process Definition", list(model_opts.keys()))
-                chosen_proc_id = model_opts[chosen_model_lbl]
+                parent_ids: list[int | None] = [None] + list(active_parents_by_id.keys())
+                chosen_parent_id = st.selectbox(
+                    t("optional_parent_label"),
+                    options=parent_ids,
+                    format_func=lambda pid: (
+                        t("parent_none_opt")
+                        if pid is None
+                        else f"#{active_parents_by_id[pid]['id']} | {active_parents_by_id[pid]['process_name']} ({active_parents_by_id[pid]['status']})"
+                    ),
+                )
 
-                parent_opts: dict[str, int | None] = {"None (Root Order)": None}
-                for o in persisted_orders:
-                    if o["status"] == OrderStatus.ACTIVE:
-                        parent_opts[f"#{o['id']} | {o['process_name']} ({o['status']})"] = o["id"]
-                chosen_parent_lbl = st.selectbox("Optional Parent Order (Chaining)", list(parent_opts.keys()))
-                chosen_parent_id = parent_opts[chosen_parent_lbl]
-
-                if st.button("Spawn & Open in Live Execution", type="primary", use_container_width=True):
+                if st.button(t("spawn_and_open_btn"), type="primary", use_container_width=True):
                     new_order = engine.create_order(chosen_proc_id, parent_order_id=chosen_parent_id)
                     select_order_and_jump(int(new_order.id))
 
     with col_resume:
         with st.container(border=True):
-            st.markdown("#### Resume Existing Order")
+            st.markdown(t("resume_order_hdr"))
             if not persisted_orders:
-                st.info("No persisted orders found in MySQL yet.")
+                st.info(t("no_persisted_orders_mysql"))
             else:
-                order_opts = {
-                    (
-                        f"#{o['id']} | {o['process_name']} ({o['formalism_type']}) [{o['status']}]"
-                        + (f" <- Parent #{o['parent_order_id']}" if o["parent_order_id"] else "")
-                    ): o["id"]
-                    for o in persisted_orders
-                }
-                chosen_order_lbl = st.selectbox("Persisted Orders", list(order_opts.keys()))
-                if st.button("Resume in Live Execution", use_container_width=True):
-                    select_order_and_jump(order_opts[chosen_order_lbl])
+                orders_by_id = {int(o["id"]): o for o in persisted_orders}
+                chosen_order_id = st.selectbox(
+                    t("persisted_orders_label"),
+                    options=list(orders_by_id.keys()),
+                    format_func=lambda oid: (
+                        f"#{orders_by_id[oid]['id']} | {orders_by_id[oid]['process_name']} "
+                        f"({orders_by_id[oid]['formalism_type']}) [{orders_by_id[oid]['status']}]"
+                        + (
+                            t("parent_arrow_tag", parent_id=orders_by_id[oid]["parent_order_id"])
+                            if orders_by_id[oid]["parent_order_id"]
+                            else ""
+                        )
+                    ),
+                )
+                if st.button(t("resume_in_live_btn"), use_container_width=True):
+                    select_order_and_jump(chosen_order_id)
 
     st.divider()
-    st.subheader("All Persisted Orders (`orders`)")
+    st.subheader(t("all_persisted_orders_subheader"))
     if persisted_orders:
         display_orders = [
             {
-                "Order ID": o["id"],
-                "Process": o["process_name"],
-                "Formalism": o["formalism_type"],
-                "Parent Order": f"#{o['parent_order_id']}" if o["parent_order_id"] else "-",
-                "Status": o["status"],
-                "Active Config": str(o["current_config"]),
-                "Updated At (UTC)": o["updated_at"],
+                t("col_order_id"): o["id"],
+                t("col_process"): o["process_name"],
+                t("col_formalism"): o["formalism_type"],
+                t("col_parent_order"): f"#{o['parent_order_id']}" if o["parent_order_id"] else "-",
+                t("col_status"): o["status"],
+                t("col_active_config"): str(o["current_config"]),
+                t("col_updated_at"): o["updated_at"],
             }
             for o in persisted_orders
         ]
@@ -683,15 +763,12 @@ elif active_phase == PHASES[1]:
 # FASE 3: EJECUCIÓN EN VIVO, GRAPHVIZ Y DIAGNÓSTICO OPERATIVO
 # =============================================================================
 
-elif active_phase == PHASES[2]:
+elif active_phase == PHASE_KEYS[2]:
     active_order_id: int | None = st.session_state.get("active_order_id")
     if active_order_id is None:
-        st.info(
-            "No active order selected. Pick one in the **Quick Order Switcher** (sidebar) "
-            "or spawn one in **Phase 2**."
-        )
-        if st.button("Go to Phase 2 — Order Management", type="primary"):
-            st.session_state.nav_phase = PHASES[1]
+        st.info(t("no_active_order_info"))
+        if st.button(t("go_to_phase2_btn"), type="primary"):
+            st.session_state.nav_phase = PHASE_KEYS[1]
             st.rerun()
     else:
         order: Order = engine.load_order(active_order_id)
@@ -706,27 +783,34 @@ elif active_phase == PHASES[2]:
 
         # Indicadores principales de la orden activa
         m1, m2, m3, m4 = st.columns(4)
-        parent_tag = f" (Parent #{order.parent_order_id})" if order.parent_order_id else ""
-        m1.metric("Order ID", f"#{order.id}{parent_tag}")
-        m2.metric("Formalism", formalism_label)
-        m3.metric("Status", str(order.status))
+        parent_tag = (
+            t("parent_tag", parent_id=order.parent_order_id)
+            if order.parent_order_id
+            else ""
+        )
+        m1.metric(t("metric_order_id"), f"#{order.id}{parent_tag}")
+        m2.metric(t("metric_formalism"), formalism_label)
+        m3.metric(t("metric_status"), str(order.status))
         if is_petri:
             nom_lt = diag_bundle["critical_path"]["lead_time"]
             real_s = diag_bundle["diagnostics"]["total_elapsed_seconds"]
-            m4.metric("Nominal Lead / Real Elapsed", f"{nom_lt:.1f}m / {real_s:.1f}s")
+            m4.metric(t("metric_nominal_real"), f"{nom_lt:.1f}m / {real_s:.1f}s")
         else:
-            m4.metric("Current State", str(order.current_config.get("state", "-")))
+            m4.metric(t("metric_current_state"), str(order.current_config.get("state", "-")))
 
         # Barra de traza acumulada y tarjeta de delta del último paso
         trace_syms = [h.symbol for h in order.history]
-        trace_str = "  →  ".join(trace_syms) if trace_syms else "ε (initial configuration)"
-        st.markdown(f'<div class="trace-bar"><strong>Trace:</strong> {trace_str}</div>', unsafe_allow_html=True)
+        trace_str = "  →  ".join(trace_syms) if trace_syms else t("trace_empty")
+        st.markdown(
+            f'<div class="trace-bar"><strong>{t("trace_label")}</strong> {trace_str}</div>',
+            unsafe_allow_html=True,
+        )
 
         last_step = st.session_state.get("last_step")
         render_last_step_card(last_step)
         if last_step and last_step.get("spawned_child_order_id"):
             child_id = int(last_step["spawned_child_order_id"])
-            if st.button(f"Jump to Spawned Child Order #{child_id}", type="secondary"):
+            if st.button(t("jump_child_order_btn", child_id=child_id), type="secondary"):
                 select_order_and_jump(child_id)
 
         if st.session_state.get("exec_error"):
@@ -738,22 +822,21 @@ elif active_phase == PHASES[2]:
         with col_graph:
             with st.container(border=True):
                 gh, gt = st.columns([2, 1])
-                gh.subheader(f"{humanize(model.name)} — Topology")
-                orientation = gt.radio(
-                    "Orientation",
-                    options=["Vertical", "Horizontal"],
+                gh.subheader(t("topology_title", name=humanize(model.name)))
+                rankdir = gt.radio(
+                    t("orientation_label"),
+                    options=["TB", "LR"],
                     index=0 if is_petri else 1,
+                    format_func=lambda d: (
+                        t("orientation_vertical") if d == "TB" else t("orientation_horizontal")
+                    ),
                     horizontal=True,
                     label_visibility="collapsed",
                 )
-                rankdir = "TB" if orientation == "Vertical" else "LR"
 
                 if is_petri:
                     dot = build_petri_dot(model, order.current_config, rankdir=rankdir, last_step=last_step)
-                    st.caption(
-                        "🟡 Active  |  🟢 Last fired/End  |  🔵 Free res.  |  "
-                        "🔴 Busy res.  |  🟣 SCT Monitor  |  🟦 Enabled"
-                    )
+                    st.caption(t("legend_petri"))
                 else:
                     assert isinstance(model, (DFA, PDA))
                     dot = build_automaton_dot(
@@ -762,19 +845,19 @@ elif active_phase == PHASES[2]:
                         rankdir=rankdir,
                         last_step=last_step,
                     )
-                    st.caption("🟡 Current state  |  🟢 Last edge / Accepting (F)  |  🔵 Initial (q0)")
+                    st.caption(t("legend_automaton"))
 
                 st.graphviz_chart(dot, use_container_width=True)
 
         with col_ctrl:
-            sub_step, sub_batch = st.tabs(["Step-by-Step", "Batch Pattern"])
+            sub_step, sub_batch = st.tabs([t("tab_step_by_step"), t("tab_batch_pattern")])
 
             with sub_step:
                 if is_petri:
                     if model.is_accepted(order.current_config):
-                        st.success("Proper Completion verified (Accepted).")
+                        st.success(t("proper_completion_ok"))
                     elif model.is_deadlock(order.current_config):
-                        st.error("DEADLOCK: No enabled transitions remain.")
+                        st.error(t("deadlock_error"))
 
                     enabled_trans = (
                         model.get_enabled_transitions(order.current_config)
@@ -782,17 +865,17 @@ elif active_phase == PHASES[2]:
                         else []
                     )
                     if enabled_trans:
-                        for t in enabled_trans:
+                        for tr in enabled_trans:
                             with st.container(border=True):
-                                dur_str = f" · {t.nominal_duration:.0f}m" if t.nominal_duration else ""
+                                dur_str = f" · {tr.nominal_duration:.0f}m" if tr.nominal_duration else ""
                                 if st.button(
-                                    f"{humanize(t.name)}{dur_str}",
-                                    key=f"fire_{t.id}",
+                                    f"{humanize(tr.name)}{dur_str}",
+                                    key=f"fire_{tr.id}",
                                     type="primary",
                                     use_container_width=True,
                                 ):
                                     try:
-                                        step_res = engine.evolve_order(active_order_id, t.trigger)
+                                        step_res = engine.evolve_order(active_order_id, tr.trigger)
                                         st.session_state.last_step = step_res
                                         st.session_state.exec_error = None
                                         st.rerun()
@@ -800,28 +883,28 @@ elif active_phase == PHASES[2]:
                                         st.session_state.exec_error = str(err)
                                         st.rerun()
                                 badge = (
-                                    '<span class="badge-uc">Uncontrollable</span>'
-                                    if not t.is_controllable
-                                    else '<span class="badge-ctrl">Controllable</span>'
+                                    f'<span class="badge-uc">{t("badge_uncontrollable")}</span>'
+                                    if not tr.is_controllable
+                                    else f'<span class="badge-ctrl">{t("badge_controllable")}</span>'
                                 )
                                 handoff = (
-                                    f" &nbsp;|&nbsp; <code>{t.sender_resource or '-'}</code> &rarr; "
-                                    f"<code>{t.receiver_resource or '-'}</code>"
-                                    if (t.sender_resource or t.receiver_resource)
+                                    f" &nbsp;|&nbsp; <code>{tr.sender_resource or '-'}</code> &rarr; "
+                                    f"<code>{tr.receiver_resource or '-'}</code>"
+                                    if (tr.sender_resource or tr.receiver_resource)
                                     else ""
                                 )
                                 st.markdown(
-                                    f"<code>{t.trigger}</code>{handoff} &nbsp; {badge}",
+                                    f"<code>{tr.trigger}</code>{handoff} &nbsp; {badge}",
                                     unsafe_allow_html=True,
                                 )
                     else:
-                        st.info("No enabled transitions available.")
+                        st.info(t("no_enabled_transitions"))
                 else:
-                    st.write(f"**Current State:** `{order.current_config.get('state')}`")
+                    st.write(t("current_state_md", state=order.current_config.get("state")))
                     if isinstance(model, PDA):
-                        st.write(r"**LIFO Stack ($\Gamma$):**", order.current_config.get("stack"))
+                        st.write(t("lifo_stack_md"), order.current_config.get("stack"))
                     if model.is_accepted(order.current_config):
-                        st.success("ACCEPTED: Formal acceptance criteria satisfied.")
+                        st.success(t("accepted_formal_ok"))
 
                     enabled_ev = (
                         model.get_enabled_actions(order.current_config)
@@ -830,7 +913,12 @@ elif active_phase == PHASES[2]:
                     )
                     if enabled_ev:
                         for ev in enabled_ev:
-                            if st.button(f"Trigger: {ev}", key=f"ev_{ev}", type="primary", use_container_width=True):
+                            if st.button(
+                                t("trigger_btn", event=ev),
+                                key=f"ev_{ev}",
+                                type="primary",
+                                use_container_width=True,
+                            ):
                                 try:
                                     step_res = engine.evolve_order(active_order_id, ev)
                                     st.session_state.last_step = step_res
@@ -840,28 +928,30 @@ elif active_phase == PHASES[2]:
                                     st.session_state.exec_error = str(err)
                                     st.rerun()
                     else:
-                        st.info("No enabled events available.")
+                        st.info(t("no_enabled_events"))
 
                 if order.status == OrderStatus.ACTIVE and model.is_accepted(order.current_config):
                     st.divider()
-                    if st.button("Close Accepted Order", use_container_width=True):
+                    if st.button(t("close_accepted_order_btn"), use_container_width=True):
                         engine.close_order(active_order_id)
                         st.rerun()
 
             with sub_batch:
-                st.caption("Enter events/triggers separated by `->`, `,`, `;`, or newlines.")
+                st.caption(t("batch_caption"))
                 with st.form("unified_batch_form"):
                     raw_pattern = st.text_area(
-                        "Batch Sequence",
+                        t("batch_sequence_label"),
                         placeholder="REQ_QUOTE -> STOCK_OK -> CLIENT_ACCEPT_STOCK -> RESERVE_PT -> PAYMENT_OK -> DELIVER_STOCK",
                         height=110,
                     )
-                    run_batch_btn = st.form_submit_button("Execute Batch Pattern", type="primary", use_container_width=True)
+                    run_batch_btn = st.form_submit_button(
+                        t("execute_batch_btn"), type="primary", use_container_width=True
+                    )
 
                 if run_batch_btn:
                     ev_list = parse_batch_pattern(raw_pattern)
                     if not ev_list:
-                        st.warning("Provide at least one event or trigger.")
+                        st.warning(t("batch_empty_warning"))
                     else:
                         batch_rep = engine.run_batch_pattern(active_order_id, ev_list)
                         st.session_state.batch_result = batch_rep
@@ -873,19 +963,19 @@ elif active_phase == PHASES[2]:
                 if st.session_state.get("batch_result"):
                     br = st.session_state.batch_result
                     if br["all_succeeded"] and br["is_accepted"]:
-                        st.success(f"ACCEPTED — All {br['completed_steps']} step(s) completed validly.")
+                        st.success(t("batch_accepted", steps=br["completed_steps"]))
                     elif not br["all_succeeded"]:
-                        st.error(f"BLOCKED at step {br['failed_step']}: {br['error']}")
+                        st.error(t("batch_blocked", failed_step=br["failed_step"], error=br["error"]))
                     else:
-                        st.warning(f"Executed {br['completed_steps']} step(s); order is still {br['status']}.")
+                        st.warning(t("batch_partial", steps=br["completed_steps"], status=br["status"]))
 
         # Pestañas inferiores a ancho completo: auditoría delta, diagnóstico CPM y marcado disperso
         st.divider()
         tab_audit, tab_diag, tab_marking = st.tabs(
             [
-                "Delta-Only Audit Log (order_history_deltas)",
-                "Operational Diagnostics (PetriDiagnostics)",
-                "Sparse Active Config (> 0)",
+                t("tab_audit"),
+                t("tab_diag"),
+                t("tab_marking"),
             ]
         )
 
@@ -893,41 +983,44 @@ elif active_phase == PHASES[2]:
             if order.history:
                 audit_rows = [
                     {
-                        "Step": idx,
-                        "Symbol": h.symbol,
-                        "Delta": str(h.delta),
-                        "Sender": h.sender or "-",
-                        "Receiver": h.receiver or "-",
-                        "Timestamp (UTC)": h.timestamp.isoformat(timespec="seconds"),
+                        t("col_step"): idx,
+                        t("col_symbol"): h.symbol,
+                        t("col_delta"): str(h.delta),
+                        t("col_sender"): h.sender or "-",
+                        t("col_receiver"): h.receiver or "-",
+                        t("col_timestamp"): h.timestamp.isoformat(timespec="seconds"),
                     }
                     for idx, h in enumerate(order.history, start=1)
                 ]
                 st.dataframe(audit_rows, use_container_width=True, hide_index=True)
             else:
-                st.caption("No transition deltas recorded yet.")
+                st.caption(t("no_deltas_yet"))
 
         with tab_diag:
             if is_petri:
                 cp = diag_bundle["critical_path"]
                 dg = diag_bundle["diagnostics"]
                 d1, d2, d3 = st.columns(3)
-                d1.metric("CPM Nominal Lead Time", f"{cp['lead_time']:.1f} min")
-                d2.metric("Real Elapsed Time", f"{dg['total_elapsed_seconds']:.2f} s")
-                d3.metric("Primary Root Cause", dg["primary_cause"])
+                d1.metric(t("metric_cpm_lead"), f"{cp['lead_time']:.1f} min")
+                d2.metric(t("metric_real_elapsed"), f"{dg['total_elapsed_seconds']:.2f} s")
+                d3.metric(t("metric_root_cause"), dg["primary_cause"])
 
                 st.caption(
-                    f"**Bottleneck Transition:** `{dg['bottleneck_transition'] or 'None'}`  |  "
-                    f"**Nominal Executed Sum:** `{dg['total_nominal_duration']:.1f} min`"
+                    t(
+                        "caption_bottleneck",
+                        transition=dg["bottleneck_transition"] or t("none_value"),
+                        duration=dg["total_nominal_duration"],
+                    )
                 )
                 if dg["findings"]:
                     st.dataframe(dg["findings"], use_container_width=True, hide_index=True)
                 if dg["active_watchdog_alerts"]:
-                    st.warning("Active Watchdog SLA Alerts:")
+                    st.warning(t("watchdog_alerts_warning"))
                     st.dataframe(dg["active_watchdog_alerts"], use_container_width=True, hide_index=True)
             else:
                 c1, c2 = st.columns(2)
-                c1.metric("Total Steps", diag_bundle["total_steps"])
-                c2.metric("Real Elapsed Time", f"{diag_bundle['total_elapsed_seconds']:.2f} s")
+                c1.metric(t("metric_total_steps"), diag_bundle["total_steps"])
+                c2.metric(t("metric_real_elapsed"), f"{diag_bundle['total_elapsed_seconds']:.2f} s")
 
         with tab_marking:
             st.json(order.current_config)
