@@ -1,10 +1,12 @@
 """
-Unified Formal Workflow Engine package.
+Paquete principal del Motor Unificado de Flujos de Trabajo Formales.
 
-Combines Chomsky Type-3 (DFA), Chomsky Type-2 (PDA), Labelled Timed/Resource
-Petri Nets, Ramadge-Wonham Supervisory Control Theory (GMEC monitors),
-deploy-time formal analysis & diagnostics, normalized MySQL persistence, and
-a stateless three-phase `WorkflowEngine` orchestrator.
+Integra bajo una arquitectura orientada a objetos sin estado (stateless):
+  - Autómatas Finitos Deterministas (Chomsky Tipo 3 — DFA)
+  - Autómatas de Pila Deterministas (Chomsky Tipo 2 — PDA con pila LIFO)
+  - Redes de Petri Etiquetadas y Temporizadas con Recursos (PPR)
+  - Teoría de Control Supervisor de Ramadge-Wonham (monitores GMEC)
+  - Verificación formal Deploy-Time, diagnóstico operativo y persistencia MySQL normalizada.
 """
 
 from unified_engine.analysis import (

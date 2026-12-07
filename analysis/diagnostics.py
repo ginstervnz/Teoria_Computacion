@@ -1,15 +1,15 @@
 """
-Operational planning, watchdog monitoring, and causal delay diagnostics.
+Planificación nominal (CPM), supervisión Watchdog y diagnóstico causal de cuellos de botella.
 
-Implements SGO Fenix's three operational supervision phases:
-  - Phase 1 (Planning)   : Critical Path Method (CPM) via Kahn's topological sort
-                           over the process subgraph (excluding resource/monitor
-                           loops) to compute theoretical nominal Lead Time.
-  - Phase 2 (Supervision): Active token residence & watchdog alerts reconstructed
-                           purely from a `HistoryDelta` sequence.
-  - Phase 3 (Diagnostics): Root-cause bottleneck classification (Resource Contention,
-                           Quality/Rework Loop, Supervisor Inhibition, or Operational
-                           Variability) reconstructed purely from `HistoryDelta` logs.
+Implementa las tres fases operativas del motor de supervisión:
+  - Fase 1 (Planificación): Método de la Ruta Crítica (CPM) mediante ordenamiento
+    topológico de Kahn sobre el subgrafo de proceso (excluyendo lazos cíclicos de
+    lugares 'resource' y 'monitor') para calcular el Lead Time nominal teórico.
+  - Fase 2 (Supervisión)  : Reconstrucción de tiempos de residencia y alertas Watchdog
+    exclusivamente a partir de la secuencia de `HistoryDelta` persistida.
+  - Fase 3 (Diagnóstico)  : Clasificación causal de demoras (contención de recursos,
+    lazos de retrabajo/calidad, inhibición del supervisor SCT o variabilidad operativa)
+    reproduciendo los deltas desde M0 sin depender de estado en memoria.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ REWORK_KEYWORDS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class CriticalPathReport:
-    """Phase 1 nominal planning and Critical Path Method (CPM) report."""
+    """Reporte de Fase 1: ruta crítica (CPM) y Lead Time nominal teórico."""
 
     is_acyclic: bool
     lead_time: float
@@ -57,7 +57,7 @@ class CriticalPathReport:
 
 @dataclass(frozen=True)
 class WatchdogAlert:
-    """Phase 2 active token residence SLA violation."""
+    """Alerta de Fase 2 cuando una ficha activa excede su cota temporal SLA T_max(p)."""
 
     place_id: str
     tokens: int
@@ -77,7 +77,7 @@ class WatchdogAlert:
 
 @dataclass(frozen=True)
 class DiagnosticFinding:
-    """Single causal anomaly or bottleneck identified during trace replay."""
+    """Hallazgo causal individual aislado durante la reproducción cronológica de la traza."""
 
     step: int
     symbol: str
@@ -99,7 +99,7 @@ class DiagnosticFinding:
 
 @dataclass(frozen=True)
 class DiagnosticsReport:
-    """Phase 2 & 3 trace reconstruction and root-cause bottleneck report."""
+    """Reporte consolidado de Fases 2 y 3 reconstruido a partir de `HistoryDelta`."""
 
     primary_cause: str
     total_elapsed_seconds: float
@@ -124,22 +124,22 @@ class DiagnosticsReport:
 
 
 class PetriDiagnostics:
-    """Stateless CPM planner, watchdog monitor, and `HistoryDelta` causal analyzer."""
+    """Planificador CPM, monitor Watchdog y analizador causal stateless sobre `HistoryDelta`."""
 
     # =========================================================================
-    # PHASE 1: CRITICAL PATH METHOD (KAHN'S TOPOLOGICAL SORT)
+    # FASE 1: MÉTODO DE LA RUTA CRÍTICA (ORDENAMIENTO TOPOLÓGICO DE KAHN)
     # =========================================================================
 
     @classmethod
     def compute_critical_path(cls, pn: PetriNet) -> CriticalPathReport:
         """
-        Computes theoretical nominal Lead Time and the Critical Path via Kahn's
-        topological sort over the bipartite process subgraph (excluding cyclic
-        `'resource'` and `'monitor'` places).
+        Calcula el Lead Time nominal teórico y la Ruta Crítica mediante el ordenamiento
+        topológico de Kahn sobre el subgrafo bipartito de lugares 'process' (excluyendo
+        lugares 'resource' y 'monitor' que introducen ciclos de retorno).
 
-        If the process subgraph itself contains rework cycles (`is_acyclic=False`),
-        falls back to simple-path longest-path relaxation so nominal zero-rework
-        Lead Time is still reported.
+        Si el subgrafo de proceso contiene ciclos propios de retrabajo (`is_acyclic=False`),
+        recurre a relajación de caminos simples sin retorno a ancestros para estimar el
+        Lead Time nominal sin retrabajos.
         """
         process_places = {
             p.id for p in pn.places.values() if p.place_type == "process"
@@ -160,7 +160,7 @@ class PetriDiagnostics:
                     adj[t.id].append(p_out)
                     in_degree[p_out] += 1
 
-        # Kahn's topological sort
+        # Ordenamiento topológico de Kahn sobre el subgrafo de proceso (O(|V| + |E|))
         queue: deque[str] = deque(n for n in nodes if in_degree[n] == 0)
         topo_order: list[str] = []
         while queue:
@@ -211,8 +211,8 @@ class PetriDiagnostics:
                 place_earliest_times=place_times,
             )
 
-        # Fallback for cyclic process subgraphs (e.g., inspection rework loops):
-        # relax longest simple paths avoiding cycles back to ancestor places.
+        # Alternativa para subgrafos de proceso con ciclos de retrabajo:
+        # relaja caminos simples más largos evitando regresar a lugares ancestros.
         place_dist: dict[str, float] = {p: 0.0 for p in process_places}
         place_path: dict[str, list[str]] = {p: [] for p in process_places}
         place_visited: dict[str, set[str]] = {p: {p} for p in process_places}
@@ -249,7 +249,7 @@ class PetriDiagnostics:
         )
 
     # =========================================================================
-    # PHASE 2 & 3: TRACE RECONSTRUCTION, WATCHDOGS & CAUSAL DIAGNOSTICS
+    # FASES 2 Y 3: RECONSTRUCCIÓN DE TRAZA, WATCHDOGS Y DIAGNÓSTICO CAUSAL
     # =========================================================================
 
     @classmethod
@@ -265,8 +265,8 @@ class PetriDiagnostics:
         order_created_at: datetime | None = None,
     ) -> list[WatchdogAlert]:
         """
-        Reconstructs current active token entry timestamps purely from `history`
-        and evaluates residence times against SLA bounds T_max(p).
+        Reconstruye los tiempos de entrada de las fichas activas únicamente desde `history`
+        y evalúa su tiempo de residencia contra la cota SLA T_max(p).
         """
         marking, entry_times, _ = cls._replay_history(
             pn,
@@ -319,12 +319,12 @@ class PetriDiagnostics:
         current_time: datetime | None = None,
     ) -> DiagnosticsReport:
         """
-        Reconstructs real elapsed times and isolates delay root causes purely from
-        an ordered sequence of `HistoryDelta` records:
-          - QUALITY_REWORK_LOOP    : Rework/defect transition or repeated process cycle.
-          - RESOURCE_CONTENTION    : Step exceeded SLA while a 'resource' place had 0 tokens.
-          - SUPERVISOR_INHIBITION  : Step exceeded SLA while a 'monitor' place had 0 slack tokens.
-          - OPERATIONAL_VARIABILITY: Step exceeded SLA despite available resources/monitors.
+        Reconstruye tiempos reales transcurridos y clasifica causas raíz de demoras
+        exclusivamente a partir de la secuencia ordenada de `HistoryDelta`:
+          - QUALITY_REWORK_LOOP     : Transición de defecto/reproceso o ciclo repetido.
+          - RESOURCE_CONTENTION     : Demora sobre cota SLA con algún lugar 'resource' en 0 fichas.
+          - SUPERVISOR_INHIBITION   : Demora bajo bloqueo de un monitor GMEC ('monitor' en 0 fichas).
+          - OPERATIONAL_VARIABILITY : Demora intrínseca con todos los recursos y monitores disponibles.
         """
         if not history:
             init_m = dict(initial_marking) if initial_marking is not None else pn.get_initial_config()
@@ -366,7 +366,7 @@ class PetriDiagnostics:
         max_excess = 0.0
         bottleneck_t: str | None = None
 
-        # Baseline capacity of initial tokens to distinguish multi-piece batches from rework loops
+        # Tamaño base del lote inicial para distinguir procesamiento paralelo de lazos de retrabajo
         init_cfg = initial_marking if initial_marking is not None else pn.get_initial_config()
         batch_size = max(
             1,
@@ -395,7 +395,7 @@ class PetriDiagnostics:
                 max_excess = max(max_excess, excess)
                 bottleneck_t = t_id
 
-            # 1. Detect Quality / Rework loops
+            # 1. Detección de lazos de calidad / retrabajo
             t_obj = pn.transitions.get(t_id)
             label_lower = f"{t_id} {t_obj.trigger if t_obj else ''}".lower()
             is_rework_keyword = any(kw in label_lower for kw in REWORK_KEYWORDS)
@@ -416,7 +416,7 @@ class PetriDiagnostics:
                     )
                 )
 
-            # 2. Resolve SLA threshold (explicit SLA -> transition duration -> upstream duration)
+            # 2. Resolución de cota SLA (SLA explícito -> duración nominal -> duración aguas arriba)
             input_proc_places = [
                 p_in
                 for p_in in (t_obj.pre if t_obj else ())
@@ -528,7 +528,7 @@ class PetriDiagnostics:
         )
 
     # =========================================================================
-    # INTERNAL REPLAY HELPERS
+    # AUXILIARES INTERNOS DE REPRODUCCIÓN DE DELTAS
     # =========================================================================
 
     @classmethod
@@ -540,7 +540,7 @@ class PetriDiagnostics:
         initial_marking: Mapping[str, int] | None = None,
         order_created_at: datetime | None = None,
     ) -> tuple[dict[str, int], dict[str, datetime], list[dict[str, Any]]]:
-        """Reconstructs sparse markings, place entry times, and step timings from deltas."""
+        """Reproduce los deltas desde M0 para reconstruir marcados dispersos y tiempos de residencia."""
         init_src = initial_marking if initial_marking is not None else pn.get_initial_config()
         marking: dict[str, int] = {
             str(p): int(v) for p, v in init_src.items() if int(v) > 0
@@ -574,7 +574,7 @@ class PetriDiagnostics:
             t_obj = pn.transitions.get(item.symbol)
             nominal = t_obj.nominal_duration if t_obj is not None else 0.0
 
-            # Compute token residence time in input process places prior to firing
+            # Calcula el tiempo real de residencia de fichas en los lugares de proceso de entrada antes del disparo
             residence = 0.0
             waited_on_res: list[str] = []
             if t_obj is not None:
@@ -592,7 +592,7 @@ class PetriDiagnostics:
                                 if cls._seconds_between(entered, item.timestamp) > 0:
                                     waited_on_res.append(r_id)
 
-            # Apply recorded sparse delta M_{k+1} = M_k + delta_k
+            # Aplica el delta disperso registrado: M_{k+1} = M_k + delta_k (poda lugares en 0)
             delta_map = item.delta if item.delta else (t_obj.sparse_incidence() if t_obj else {})
             for p_id, raw_change in delta_map.items():
                 if not isinstance(raw_change, int):

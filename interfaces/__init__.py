@@ -1,7 +1,6 @@
 """
-Decoupled presentation layers (Streamlit UI and interactive CLI) for the
-Unified Formal Workflow Engine.
+Capas de presentación desacopladas (interfaz web Streamlit y CLI interactiva).
 
-Both interfaces delegate 100% of parsing, formal verification, persistence,
-execution, and diagnostics to `WorkflowEngine`.
+Ambas interfaces delegan el 100% del parseo, verificación formal, persistencia MySQL,
+ejecución de órdenes y diagnóstico operativo en `WorkflowEngine`, sin contener SQL.
 """

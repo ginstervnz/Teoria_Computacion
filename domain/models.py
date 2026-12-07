@@ -1,12 +1,13 @@
 """
-Core formal workflow models and PPR (Product-Process-Resource) domain entities.
+Modelos formales núcleo y entidades ontológicas PPR (Producto-Proceso-Recurso).
 
-Formalisms implemented:
-  - WorkflowModel: Abstract polymorphic contract for stateless formal models.
-  - DFA (Chomsky Type 3): 5-tuple A = (Q, Sigma, delta, q0, F).
-  - PDA (Chomsky Type 2): 7-tuple P = (Q, Sigma, Gamma, delta, q0, Z0, F).
-  - PetriNet: 5-tuple PN = (P, T, F, W, M0) using sparse Place and Transition
-    objects, evaluating M_{k+1} = M_k + C * u_k strictly on affected places.
+Formalismos implementados bajo la interfaz polimórfica `WorkflowModel`:
+  - DFA (Chomsky Tipo 3): 5-tupla A = (Q, Sigma, delta, q0, F).
+  - PDA (Chomsky Tipo 2): 7-tupla P = (Q, Sigma, Gamma, delta, q0, Z0, F) con pila LIFO.
+  - PetriNet: 5-tupla PN = (P, T, F, W, M0) construida sobre objetos `Place` y `Transition`
+    estrictamente dispersos (arcos `pre` y `post` solo almacenan pesos > 0, evitando
+    matrices de incidencia densas llenas de ceros). La evolución aplica la ecuación de
+    estado M_{k+1} = M_k + C * u_k tocando únicamente el soporte (*t U t*) de lugares afectados.
 """
 
 from __future__ import annotations
@@ -21,28 +22,28 @@ VALID_PLACE_TYPES: frozenset[str] = frozenset({"process", "resource", "monitor"}
 
 
 class WorkflowDomainError(ValueError):
-    """Base exception for formal workflow domain rule violations."""
+    """Excepción base para violaciones de reglas formales en la capa de dominio."""
 
 
 class AlphabetError(WorkflowDomainError):
-    """Raised when an input event or trigger is outside the formal alphabet."""
+    """Se lanza cuando un evento o trigger recibido no pertenece al alfabeto formal Sigma."""
 
 
 class TransitionNotEnabledError(WorkflowDomainError):
-    """Raised when an event/trigger is disabled under the current configuration."""
+    """Se lanza cuando una acción no está habilitada bajo la configuración actual (incoherencia físico-digital)."""
 
 
 class NonDeterministicConflictError(WorkflowDomainError):
-    """Raised when multiple enabled transitions share the same observable trigger."""
+    """Se lanza cuando múltiples transiciones habilitadas comparten el mismo trigger observable bajo M_k."""
 
 
 @dataclass(frozen=True)
 class EvaluationResult:
     """
-    Immutable outcome of evaluating a single discrete event or trigger.
+    Objeto de valor inmutable que encapsula el resultado de evaluar un evento discreto.
 
-    Carries the updated runtime configuration, sparse state/marking delta,
-    holonic resource handoff metadata, and optional inter-process trigger.
+    Transporta la siguiente configuración, el delta incremental disperso, el traspaso
+    entre recursos (emisor -> receptor) y un eventual trigger de encadenamiento entre procesos.
     """
 
     next_config: dict[str, Any]
@@ -57,10 +58,10 @@ class EvaluationResult:
 
 class WorkflowModel(ABC):
     """
-    Abstract stateless formal model governing workflow instance evolution.
+    Contrato abstracto polimórfico y sin estado (stateless) para modelos formales.
 
-    Runtime state is never stored inside the model; configurations are passed
-    in and returned as plain dictionaries so models remain safely cacheable.
+    El estado de ejecución nunca reside dentro del modelo; cada configuración se
+    recibe y devuelve como diccionario para permitir caché seguro y reutilización concurrente.
     """
 
     def __init__(
@@ -81,29 +82,29 @@ class WorkflowModel(ABC):
 
     @abstractmethod
     def get_initial_config(self) -> dict[str, Any]:
-        """Returns the canonical initial configuration (q0, q0 + [Z0], or sparse M0)."""
+        """Retorna la configuración inicial canónica (q0, q0 + [Z0] o marcado disperso M0 > 0)."""
 
     @abstractmethod
     def get_enabled_actions(self, config: Mapping[str, Any]) -> list[str]:
-        """Returns all observable events or triggers enabled under `config`."""
+        """Retorna todos los eventos o triggers observables habilitados bajo `config`."""
 
     @abstractmethod
     def evaluate(self, config: Mapping[str, Any], action: str) -> EvaluationResult:
-        """Evaluates `action` from `config` and returns an `EvaluationResult`."""
+        """Evalúa la función de transición formal sobre `config` ante `action`."""
 
     @abstractmethod
     def is_accepted(self, config: Mapping[str, Any]) -> bool:
-        """Returns True iff `config` satisfies the formal acceptance criterion."""
+        """Retorna True si y solo si `config` satisface el criterio formal de aceptación."""
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:
-        """Serializes the formal model definition into a plain dictionary."""
+        """Serializa la definición formal del modelo a un diccionario plano."""
 
 
 class DFA(WorkflowModel):
     """
-    Deterministic Finite Automaton (Chomsky Type 3):
-        A = (Q, Sigma, delta, q0, F),  delta: Q x Sigma -> Q
+    Autómata Finito Determinista (Jerarquía de Chomsky Tipo 3):
+        A = (Q, Sigma, delta, q0, F),  con función parcial delta: Q x Sigma -> Q.
     """
 
     def __init__(
@@ -134,7 +135,7 @@ class DFA(WorkflowModel):
             unknown = self.final_states - self._state_set
             raise WorkflowDomainError(f"Final states {sorted(unknown)} are not in Q for DFA '{id}'.")
 
-        # Normalize delta into a deterministic lookup table: (from_state, event) -> to_state
+        # Normaliza la relación delta en una tabla determinista: (estado_origen, evento) -> estado_destino
         norm_transitions: dict[tuple[str, str], str] = {}
         if isinstance(transitions, Mapping):
             for (src, ev), dst in transitions.items():
@@ -242,12 +243,13 @@ class DFA(WorkflowModel):
 
 class PDA(WorkflowModel):
     """
-    Deterministic Pushdown Automaton (Chomsky Type 2):
+    Autómata de Pila Determinista (Jerarquía de Chomsky Tipo 2):
         P = (Q, Sigma, Gamma, delta, q0, Z0, F)
         delta: Q x Sigma x Gamma -> Q x Gamma*
 
-    Uses LIFO stack convention where `stack[-1]` is the top of the stack and
-    `push[0]` becomes the new top after popping the matched top symbol.
+    Convención de pila LIFO: `stack[-1]` representa el tope actual; al disparar se
+    extrae el tope coincidente y se apila `push` en orden inverso para que `push[0]`
+    quede en la cima.
     """
 
     def __init__(
@@ -396,7 +398,7 @@ class PDA(WorkflowModel):
         )
 
     def is_accepted(self, config: Mapping[str, Any]) -> bool:
-        """Requires q in F AND balanced LIFO stack restored to [Z0]."""
+        """Exige pertenencia al conjunto final (q in F) y pila LIFO equilibrada exactamente en [Z0]."""
         state = config.get("state")
         stack = config.get("stack")
         return (
@@ -445,7 +447,7 @@ class PDA(WorkflowModel):
 
 @dataclass
 class Resource:
-    """Holonic plant or business resource (equipment, operator, or organizational unit)."""
+    """Recurso holónico de planta o de negocio (equipo, departamento, almacén o actor)."""
 
     id: str
     name: str
@@ -483,12 +485,12 @@ class Resource:
 @dataclass
 class Place:
     """
-    Place node p in P of a Petri Net.
+    Nodo lugar p in P de una Red de Petri.
 
-    `place_type` partitions P into:
-      - 'process' : Workflow execution stages (subject to proper-completion checks).
-      - 'resource': Reusable capacity pools (exempt from empty-process-token checks).
-      - 'monitor' : Synthesized supervisory control slack places (SCT / GMEC).
+    `place_type` particiona el conjunto P en tres roles ontológicos:
+      - 'process' : Etapas de flujo de trabajo (sujetas a verificación de finalización adecuada).
+      - 'resource': Capacidades reutilizables (exentas del requisito de vaciado al finalizar).
+      - 'monitor' : Lugares de holgura sintetizados por Control Supervisor (SCT / GMEC).
     """
 
     id: str
@@ -540,10 +542,10 @@ class Place:
 @dataclass
 class Transition:
     """
-    Transition node t in T of a Petri Net with strictly sparse input/output arc maps.
+    Nodo transición t in T de una Red de Petri con arcos de entrada/salida estrictamente dispersos.
 
-    `pre` (C-) and `post` (C+) store ONLY strictly positive arc weights (W > 0);
-    zero-weight entries are stripped so no dense incidence matrix is ever allocated.
+    `pre` (C-) y `post` (C+) almacenan únicamente arcos con peso W > 0; los pesos nulos se
+    descartan para no construir jamás matrices de incidencia densas llenas de ceros.
     """
 
     id: str
@@ -585,11 +587,11 @@ class Transition:
 
     @property
     def affected_places(self) -> set[str]:
-        """Returns the support (*t U t*) of places touched by this transition."""
+        """Retorna el soporte (*t U t*) de lugares afectados por el disparo de esta transición."""
         return set(self.pre.keys()) | set(self.post.keys())
 
     def sparse_incidence(self) -> dict[str, int]:
-        """Computes the non-zero column entries C(p, t) = Post(p, t) - Pre(p, t)."""
+        """Calcula únicamente las entradas no nulas de la columna C(p, t) = Post(p, t) - Pre(p, t)."""
         col: dict[str, int] = {}
         for p_id in self.pre.keys() | self.post.keys():
             diff = self.post.get(p_id, 0) - self.pre.get(p_id, 0)
@@ -630,11 +632,11 @@ class Transition:
 
 class PetriNet(WorkflowModel):
     """
-    5-tuple Petri Net PN = (P, T, F, W, M0) built over sparse Place and Transition objects.
+    Red de Petri 5-tupla PN = (P, T, F, W, M0) sobre objetos dispersos `Place` y `Transition`.
 
-    Runtime configurations represent markings M_k as sparse dictionaries
-    `{place_id: tokens}` storing ONLY active places with `tokens > 0`.
-    Firing evaluates M_{k+1} = M_k + C * u_k in O(|*t U t*|) time.
+    Las configuraciones en ejecución representan marcados M_k como diccionarios dispersos
+    `{place_id: tokens}` que almacenan solo lugares activos (`tokens > 0`).
+    La regla de disparo evalúa M_{k+1} = M_k + C * u_k en tiempo O(|*t U t*|).
     """
 
     def __init__(
@@ -686,7 +688,7 @@ class PetriNet(WorkflowModel):
 
         self.resources: dict[str, Resource] = {r.id: r for r in res_list}
 
-        # Sparse explicit goal marking (optional; used for multi-token resource cells)
+        # Marcado objetivo explícito y disperso (opcional; usado en celdas con recursos/múltiples fichas)
         self.final_marking: dict[str, int] = {}
         if final_marking:
             for p_id, count in final_marking.items():
@@ -710,7 +712,7 @@ class PetriNet(WorkflowModel):
                 )
 
     def get_initial_config(self) -> dict[str, int]:
-        """Returns sparse M0 containing ONLY places where initial_tokens > 0."""
+        """Retorna el marcado inicial disperso M0 conservando solo lugares con initial_tokens > 0."""
         return {
             p.id: p.initial_tokens
             for p in self.places.values()
@@ -718,7 +720,7 @@ class PetriNet(WorkflowModel):
         }
 
     def is_transition_enabled(self, config: Mapping[str, Any], transition_id: str) -> bool:
-        """Enabling rule: t in T_hab(M_k) iff forall p in *t, M_k(p) >= Pre(p, t)."""
+        """Regla de habilitación: t in T_hab(M_k) si y solo si forall p in *t, M_k(p) >= Pre(p, t)."""
         transition = self.transitions.get(transition_id)
         if transition is None:
             return False
@@ -728,20 +730,20 @@ class PetriNet(WorkflowModel):
         )
 
     def get_enabled_transitions(self, config: Mapping[str, Any]) -> list[Transition]:
-        """Returns all Transition objects in T_hab(M_k)."""
+        """Retorna el conjunto T_hab(M_k) de transiciones habilitadas bajo el marcado actual."""
         return [
             t for t in self.transitions.values() if self.is_transition_enabled(config, t.id)
         ]
 
     def get_enabled_actions(self, config: Mapping[str, Any]) -> list[str]:
-        """Returns deduplicated triggers enabled under sparse marking `config`."""
+        """Retorna los triggers observables (sin duplicados) habilitados bajo `config`."""
         triggers = [t.trigger for t in self.get_enabled_transitions(config)]
         return list(dict.fromkeys(triggers))
 
     def evaluate(self, config: Mapping[str, Any], action: str) -> EvaluationResult:
         """
-        Resolves `action` (trigger or transition ID) against T_hab(M_k) with
-        marking-conditioned determinism and applies sparse M_{k+1} = M_k + C * u_k.
+        Resuelve `action` (trigger o ID de transición) en T_hab(M_k) con determinismo
+        condicionado al marcado y aplica la ecuación dispersa M_{k+1} = M_k + C * u_k.
         """
         known_triggers = {t.trigger for t in self.transitions.values()}
         if action not in self.transitions and action not in known_triggers:
@@ -769,7 +771,8 @@ class PetriNet(WorkflowModel):
                 )
             fired = candidates[0]
 
-        # Clone active places (> 0) and apply sparse column C(., fired) = post - pre
+        # Clona los lugares activos (> 0) y aplica la columna dispersa C(., fired) = post - pre
+        # eliminando del diccionario cualquier lugar cuyo conteo vuelva a cero.
         next_marking: dict[str, int] = {
             str(p_id): int(tokens)
             for p_id, tokens in config.items()
@@ -800,17 +803,16 @@ class PetriNet(WorkflowModel):
         )
 
     def get_final_places(self) -> list[str]:
-        """Returns IDs of all places marked with `is_final=True`."""
+        """Retorna los identificadores de lugares sumidero marcados con `is_final=True`."""
         return [p.id for p in self.places.values() if p.is_final]
 
     def is_accepted(self, config: Mapping[str, Any]) -> bool:
         """
-        Verifies proper workflow completion under sparse marking `config`:
-          - If `final_marking` is defined: all target places hold their expected token
-            counts and all other plant 'process' places hold zero tokens (monitor places
-            synthesized by SCT are exempt).
-          - Otherwise: exactly one token resides across `is_final=True` places and zero
-            residual tokens remain in intermediate 'process' places.
+        Verifica el criterio de finalización adecuada (Proper Completion) bajo `config`:
+          - Si existe `final_marking`: los lugares objetivo igualan su conteo esperado y
+            ningún otro lugar de proceso conserva fichas residuales (los monitores SCT quedan exentos).
+          - En caso contrario: exactamente una ficha reside en los lugares `is_final=True`
+            y cero fichas basura permanecen en lugares intermedios de tipo 'process'.
         """
         if self.final_marking:
             for p_id, expected in self.final_marking.items():
@@ -838,7 +840,7 @@ class PetriNet(WorkflowModel):
         return True
 
     def is_deadlock(self, config: Mapping[str, Any]) -> bool:
-        """Returns True iff no transition is enabled and the marking is not accepted."""
+        """Retorna True si T_hab(M_k) está vacío y el marcado no satisface aceptación."""
         return len(self.get_enabled_transitions(config)) == 0 and not self.is_accepted(config)
 
     def to_dict(self) -> dict[str, Any]:

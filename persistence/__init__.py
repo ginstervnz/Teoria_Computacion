@@ -1,7 +1,7 @@
 """
-Normalized MySQL 8.0 persistence layer for the Unified Formal Workflow Engine.
+Capa de persistencia relacional normalizada sobre MySQL 8.0.
 
-Uses pure `mysql-connector-python` with zero ORM dependencies.
+Emplea exclusivamente `mysql-connector-python` puro sin ningún ORM.
 """
 
 from unified_engine.persistence.database import SCHEMA_DDL, get_db_connection, init_db

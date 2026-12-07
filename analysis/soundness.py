@@ -1,14 +1,14 @@
 """
-Deploy-time formal soundness, boundedness, and structural invariant analyzer.
+Aduana formal Deploy-Time: verificación de Soundness, acotamiento y P-invariantes.
 
-Combines BFS reachability & Karp-Miller omega-dominance over R(M0) with
-van der Aalst's three workflow soundness criteria and structural analysis:
-  1. Option to Complete (backward BFS from accepted markings separating
-     deadlocks from livelocks).
-  2. Proper Completion (no residual tokens in intermediate process places).
-  3. No Dead Transitions (every t in T is at least L1-live from M0).
-  4. Boundedness (Karp-Miller ancestor dominance), 1-Safeness, minimal-support
-     P-Invariants (y^T * C = 0), and emptied siphons (*S subset S*).
+Combina exploración BFS sobre el grafo de alcanzabilidad R(M0) con dominancia de
+Karp-Miller (detección de omega / no acotamiento) para verificar los tres criterios
+de Soundness de van der Aalst y propiedades estructurales:
+  1. Opción de completar (BFS inverso desde marcados aceptados, separando deadlocks de livelocks).
+  2. Finalización adecuada (sin fichas residuales en lugares intermedios de proceso).
+  3. Ausencia de transiciones muertas (L0: toda transición t in T se dispara al menos una vez).
+  4. Acotamiento (k-boundedness), 1-seguridad (max_tokens <= 1), P-invariantes de soporte
+     mínimo (y^T * C = 0 evaluado sobre columnas dispersas) y sifones vaciables (*S subset S*).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from unified_engine.domain.models import PetriNet, WorkflowDomainError
 
 @dataclass(frozen=True)
 class SoundnessReport:
-    """Structured deploy-time formal verification report for a `PetriNet`."""
+    """Reporte estructurado de verificación formal Deploy-Time para una `PetriNet`."""
 
     is_sound: bool
     is_bounded: bool
@@ -66,7 +66,7 @@ class SoundnessReport:
 
 
 class SoundnessError(WorkflowDomainError):
-    """Mandatory deploy-time gate exception raised when a Petri Net is unsound."""
+    """Excepción de aduana Deploy-Time lanzada cuando una Red de Petri resulta no Sound."""
 
     def __init__(self, errors: list[str], report: SoundnessReport) -> None:
         self.errors: list[str] = list(errors)
@@ -76,7 +76,7 @@ class SoundnessError(WorkflowDomainError):
 
 
 class SoundnessAnalyzer:
-    """Formal verifier over R(M0) for `PetriNet` and `SupervisedPetriNet` models."""
+    """Verificador formal sobre R(M0) para modelos `PetriNet` y `SupervisedPetriNet`."""
 
     DEFAULT_MAX_STATES: int = 10000
 
@@ -90,15 +90,16 @@ class SoundnessAnalyzer:
         raise_on_error: bool = True,
     ) -> SoundnessReport:
         """
-        Executes full BFS reachability, soundness, boundedness, and P-invariant checks.
-        Raises `SoundnessError` when `raise_on_error=True` and verification fails.
+        Ejecuta la verificación completa sobre R(M0): acotamiento (Karp-Miller),
+        3 criterios de Soundness de van der Aalst, 1-seguridad y P-invariantes.
+        Lanza `SoundnessError` si `raise_on_error=True` y existe alguna violación formal.
         """
         place_ids = list(pn.places.keys())
         p_index = {p_id: idx for idx, p_id in enumerate(place_ids)}
         num_p = len(place_ids)
         final_places = pn.get_final_places()
 
-        # Precompute sparse pre-conditions and sparse net deltas per transition
+        # Precalcula precondiciones y deltas dispersos por índice para acelerar el BFS sin matriz densa
         trans_specs: list[tuple[str, list[tuple[int, int]], list[tuple[int, int]]]] = []
         for t in pn.transitions.values():
             pre_idx = [(p_index[p_id], w) for p_id, w in t.pre.items()]
@@ -124,7 +125,7 @@ class SoundnessAnalyzer:
         is_bounded = True
         truncated = False
 
-        # 1. Forward BFS over R(M0) with Karp-Miller ancestor omega-dominance check
+        # 1. BFS directo sobre R(M0) con detección de dominancia estricta de Karp-Miller (omega)
         while queue:
             curr_key = queue.popleft()
             curr_sparse = to_sparse(curr_key)
@@ -148,7 +149,7 @@ class SoundnessAnalyzer:
                 reverse_adj.setdefault(next_key, set()).add(curr_key)
 
                 if next_key not in visited:
-                    # Check Karp-Miller strict dominance M' >= M_anc along ancestor chain
+                    # Criterio de Karp-Miller: si M' >= M_ancestro (M' != M_ancestro), la red es no acotada (omega)
                     omega_cols = cls._check_ancestor_dominance(curr_key, next_key, parent_map)
                     if omega_cols:
                         is_bounded = False
@@ -167,7 +168,7 @@ class SoundnessAnalyzer:
             if not is_bounded or truncated:
                 break
 
-        # 2. Backward BFS from accepted markings to verify Option to Complete
+        # 2. BFS inverso desde los marcados aceptados para verificar Criterio 1 (Opción de completar)
         can_complete: set[tuple[int, ...]] = set(accepted_keys)
         back_queue: deque[tuple[int, ...]] = deque(accepted_keys)
         while back_queue:
@@ -189,7 +190,7 @@ class SoundnessAnalyzer:
             if len(forward_adj.get(k, ())) > 0
         ]
 
-        # 3. Dead transitions (L0) & k-boundedness metrics
+        # 3. Criterio 3 (Transiciones muertas L0) y cotas de k-acotamiento / 1-seguridad
         dead_transitions = [
             t_id for t_id in pn.transitions if t_id not in fired_transitions
         ]
@@ -200,13 +201,13 @@ class SoundnessAnalyzer:
         max_tokens = max(place_bounds.values(), default=0)
         is_safe = is_bounded and max_tokens <= 1
 
-        # 4. Structural P-Invariants (minimal support) and emptied siphons
+        # 4. Análisis estructural: P-invariantes de soporte mínimo y sifones vaciables
         p_invariants = cls._compute_minimal_p_invariants(pn, place_ids)
         emptied_siphons = (
             cls._detect_emptied_siphons(pn, place_ids, visited) if is_bounded else []
         )
 
-        # 5. Assemble diagnostics and soundness verdict
+        # 5. Consolidación del veredicto formal de Soundness y lista de errores diagnósticos
         option_to_complete = (
             is_bounded
             and not truncated
@@ -284,7 +285,7 @@ class SoundnessAnalyzer:
 
     @classmethod
     def inspect(cls, pn: PetriNet, *, max_states: int = DEFAULT_MAX_STATES) -> SoundnessReport:
-        """Non-throwing convenience wrapper returning `SoundnessReport` directly."""
+        """Variante no bloqueante que retorna `SoundnessReport` sin lanzar `SoundnessError`."""
         return cls.analyze(pn, max_states=max_states, raise_on_error=False)
 
     @staticmethod
@@ -293,7 +294,7 @@ class SoundnessAnalyzer:
         next_key: tuple[int, ...],
         parent_map: dict[tuple[int, ...], tuple[int, ...] | None],
     ) -> list[int]:
-        """Checks Karp-Miller dominance M' >= M_anc (M' != M_anc) along the BFS tree branch."""
+        """Comprueba dominancia estricta de Karp-Miller M' >= M_anc (M' != M_anc) en la rama actual del BFS."""
         anc: tuple[int, ...] | None = parent_key
         num_p = len(next_key)
         while anc is not None:
@@ -308,7 +309,7 @@ class SoundnessAnalyzer:
         sparse_marking: dict[str, int],
         final_places: list[str],
     ) -> bool:
-        """Detects markings that fulfill sink targets while leaving residual process tokens."""
+        """Detecta marcados que llenan el sumidero dejando fichas residuales en lugares de proceso."""
         if pn.final_marking:
             sinks = [p for p, cnt in pn.final_marking.items() if cnt > 0]
             if sinks and all(sparse_marking.get(s, 0) >= pn.final_marking[s] for s in sinks):
@@ -320,8 +321,8 @@ class SoundnessAnalyzer:
     @staticmethod
     def _compute_minimal_p_invariants(pn: PetriNet, place_ids: list[str]) -> list[str]:
         """
-        Finds minimal-support binary P-invariants S subset P satisfying
-        sum_{p in S} C(p, t) = 0 for all t in T, evaluated strictly via sparse incidence.
+        Encuentra P-invariantes binarios de soporte mínimo S subset P que cumplen
+        sum_{p in S} C(p, t) = 0 para toda t in T, usando exclusivamente columnas dispersas.
         """
         sparse_cols = [t.sparse_incidence() for t in pn.transitions.values()]
         init_cfg = pn.get_initial_config()
@@ -353,12 +354,12 @@ class SoundnessAnalyzer:
         place_ids: list[str],
         visited: set[tuple[int, ...]],
     ) -> list[list[str]]:
-        """Detects minimal siphons S (*S subset S*) that become completely unmarked in R(M0)."""
+        """Detecta sifones mínimos S (*S subset S*) que pierden todas sus fichas en algún estado de R(M0)."""
         p_index = {p_id: idx for idx, p_id in enumerate(place_ids)}
         emptied: list[frozenset[str]] = []
         result: list[list[str]] = []
 
-        # Precompute *p (transitions producing into p) and p* (transitions consuming from p)
+        # Precalcula *p (transiciones que producen en p) y p* (transiciones que consumen de p)
         pre_p: dict[str, set[str]] = {p_id: set() for p_id in place_ids}
         post_p: dict[str, set[str]] = {p_id: set() for p_id in place_ids}
         for t in pn.transitions.values():

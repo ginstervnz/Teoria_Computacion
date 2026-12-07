@@ -1,5 +1,5 @@
 """
-Stateless execution orchestrator layer for the Unified Formal Workflow Engine.
+Capa de orquestación stateless en 3 fases para el Motor Unificado de Flujos de Trabajo.
 """
 
 from unified_engine.engine.workflow_engine import WorkflowEngine

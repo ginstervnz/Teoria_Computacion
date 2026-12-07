@@ -1,16 +1,16 @@
 """
-Normalized MySQL 8.0 schema and connection management (no ORM).
+Esquema relacional normalizado en MySQL 8.0 y gestión de conexiones (sin ORM).
 
-Inverts the traditional automaton-first schema into a business-process-centric
-relational ontology:
-  - `resources`            : Reusable plant/organizational resources.
-  - `process_definitions`  : Master business process headers and verification metadata.
-  - `places`               : Petri Net places (process, resource, or SCT monitor).
-  - `transitions`          : Petri Net transitions with holonic resource handoffs.
-  - `sparse_arcs`          : Strictly non-zero PRE/POST arcs (never dense matrices).
-  - `automata_transitions` : Chomsky Type-3 (DFA) and Type-2 (PDA) transition rules.
-  - `orders`               : Live workflow instances storing ONLY active markings (> 0).
-  - `order_history_deltas` : Immutable event trace storing ONLY incremental deltas.
+Invierte la ontología tradicional centrada en autómatas hacia una ontología relacional
+orientada a procesos de negocio en 8 tablas normalizadas:
+  - `resources`            : Catálogo de recursos reutilizables de planta u organización.
+  - `process_definitions`  : Cabecera de procesos de negocio y metadatos de certificación.
+  - `places`               : Lugares de Red de Petri (process, resource o monitor SCT).
+  - `transitions`          : Transiciones con traspaso holónico de recursos y triggers.
+  - `sparse_arcs`          : Arcos estrictamente dispersos PRE/POST (weight > 0, sin matrices densas).
+  - `automata_transitions` : Reglas de transición y pila para DFA (Tipo 3) y PDA (Tipo 2).
+  - `orders`               : Instancias vivas almacenando solo el marcado activo (> 0).
+  - `order_history_deltas` : Traza inmutable almacenando solo el delta incremental por evento.
 """
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ def get_db_connection(
     database: str | None = None,
 ) -> Any:
     """
-    Opens a pure `mysql-connector-python` connection synchronized to UTC.
+    Abre una conexión pura mediante `mysql-connector-python` sincronizada en UTC.
 
-    Reads `WORKFLOW_DB_HOST`, `WORKFLOW_DB_PORT`, `WORKFLOW_DB_USER`,
-    `WORKFLOW_DB_PASSWORD`, and `WORKFLOW_DB_NAME` via `os.getenv(...)`.
-    Defaults target local host execution (`localhost:3307`), while inside Docker
-    Compose the container environment variables (`engine_db:3306`) are strictly honored.
+    Lee `WORKFLOW_DB_HOST`, `WORKFLOW_DB_PORT`, `WORKFLOW_DB_USER`, `WORKFLOW_DB_PASSWORD`
+    y `WORKFLOW_DB_NAME` mediante `os.getenv(...)`. Los valores por defecto apuntan a
+    ejecución local (`localhost:3307`), mientras que en Docker se respetan estrictamente
+    las variables del contenedor (`engine_db:3306`).
     """
     resolved_host = host or os.getenv("WORKFLOW_DB_HOST", "localhost")
     resolved_port = int(port or os.getenv("WORKFLOW_DB_PORT", "3307"))
@@ -60,7 +60,7 @@ def get_db_connection(
 
 
 SCHEMA_DDL: tuple[str, ...] = (
-    # 1. Holonic Resources catalog
+    # 1. Catálogo de recursos holónicos (equipos, almacenes, departamentos, actores)
     """
     CREATE TABLE IF NOT EXISTS resources (
         id VARCHAR(100) PRIMARY KEY,
@@ -70,7 +70,7 @@ SCHEMA_DDL: tuple[str, ...] = (
         CONSTRAINT chk_resource_capacity CHECK (capacity >= 1)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 2. Master Business Process Definitions
+    # 2. Definiciones maestras de procesos de negocio y certificación Deploy-Time
     """
     CREATE TABLE IF NOT EXISTS process_definitions (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -85,7 +85,7 @@ SCHEMA_DDL: tuple[str, ...] = (
         UNIQUE KEY uq_process_name_version (name, version)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 3. Petri Net Places (P = P_proc U P_res U P_mon)
+    # 3. Lugares de Red de Petri (P = P_proc U P_res U P_mon)
     """
     CREATE TABLE IF NOT EXISTS places (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -102,7 +102,7 @@ SCHEMA_DDL: tuple[str, ...] = (
             ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 4. Petri Net Transitions (T) with Holonic Resource Handoffs & Inter-Process Triggers
+    # 4. Transiciones de Red de Petri (T) con traspaso de recursos y triggers de encadenamiento
     """
     CREATE TABLE IF NOT EXISTS transitions (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -128,7 +128,7 @@ SCHEMA_DDL: tuple[str, ...] = (
             ON UPDATE CASCADE ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 5. Strictly Sparse Non-Zero Arcs (PRE = C-, POST = C+; weight > 0)
+    # 5. Arcos estrictamente dispersos no nulos (PRE = C-, POST = C+; weight > 0)
     """
     CREATE TABLE IF NOT EXISTS sparse_arcs (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -150,7 +150,7 @@ SCHEMA_DDL: tuple[str, ...] = (
             ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 6. Chomsky Type-3 (DFA) and Type-2 (PDA) State/Stack Transition Rules
+    # 6. Reglas de transición y pila para Autómatas DFA (Tipo 3) y PDA (Tipo 2)
     """
     CREATE TABLE IF NOT EXISTS automata_transitions (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -167,7 +167,7 @@ SCHEMA_DDL: tuple[str, ...] = (
             ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 7. Runtime Process Orders (stores ONLY active places > 0 for Petri Nets)
+    # 7. Órdenes en ejecución (almacena solo lugares activos > 0 para Redes de Petri)
     """
     CREATE TABLE IF NOT EXISTS orders (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -187,7 +187,7 @@ SCHEMA_DDL: tuple[str, ...] = (
             ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """,
-    # 8. Immutable Incremental Event Deltas (stores ONLY what changed per firing)
+    # 8. Deltas incrementales inmutables (almacena solo lo que cambió en cada disparo)
     """
     CREATE TABLE IF NOT EXISTS order_history_deltas (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -214,7 +214,7 @@ SCHEMA_DDL: tuple[str, ...] = (
 
 
 def init_db(conn: Any | None = None) -> None:
-    """Creates all normalized relational workflow tables if they do not exist."""
+    """Crea las 8 tablas relacionales normalizadas en MySQL si aún no existen."""
     owns_conn = conn is None
     active_conn = conn if conn is not None else get_db_connection()
     try:

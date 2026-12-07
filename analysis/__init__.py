@@ -1,6 +1,8 @@
 """
-Deploy-time validation, bilingual YAML parsing, formal soundness verification,
-and causal timing diagnostics for the Unified Formal Workflow Engine.
+Capa de análisis Deploy-Time y diagnóstico operativo del Motor Unificado.
+
+Agrupa la validación en dos niveles, el parser YAML bilingüe, la aduana formal
+de Soundness (van der Aalst / Karp-Miller / P-invariantes) y el módulo CPM/Watchdogs.
 """
 
 from unified_engine.analysis.diagnostics import (

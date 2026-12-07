@@ -1,11 +1,11 @@
 """
-Runtime workflow instance (`Order`) and immutable trace step (`HistoryDelta`).
+Entidad de instancia de ejecución (`Order`) y registro incremental de traza (`HistoryDelta`).
 
-Implements the Instance and History ontological layers in pure Python:
-  - `Order` holds live execution state (`current_config`), hierarchical parent
-    linkage (`parent_order_id`), lifecycle `status`, and an ordered delta log.
-  - For Petri Nets, `current_config` is strictly sparse: it stores ONLY active
-    places with token count > 0.
+Implementa las capas ontológicas de Instancia e Historia en Python puro:
+  - `Order` mantiene la configuración viva (`current_config`), el vínculo jerárquico
+    con órdenes padre (`parent_order_id`), el estado del ciclo de vida y el historial de deltas.
+  - Para Redes de Petri, `current_config` es estrictamente disperso: conserva únicamente
+    los lugares activos con conteo de fichas > 0.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from unified_engine.domain.models import (
 
 
 class OrderStatus(StrEnum):
-    """Lifecycle states of a workflow execution order."""
+    """Estados posibles del ciclo de vida de una orden de ejecución."""
 
     ACTIVE = "ACTIVE"
     COMPLETED = "COMPLETED"
@@ -34,14 +34,16 @@ class OrderStatus(StrEnum):
 
 
 class OrderClosedError(WorkflowDomainError):
-    """Raised when attempting to dispatch an event on a non-active Order."""
+    """Se lanza al intentar disparar un evento sobre una orden que ya no está activa."""
 
 
 @dataclass(frozen=True)
 class HistoryDelta:
     """
-    Immutable discrete trace record capturing the incremental state delta,
-    participating sender/receiver resources, and execution timestamp.
+    Registro inmutable de un paso discreto en la historia de una orden.
+
+    Almacena únicamente el cambio incremental (`delta`), los recursos emisor/receptor
+    involucrados y la marca temporal UTC, evitando duplicar el estado completo en cada evento.
     """
 
     symbol: str
@@ -86,10 +88,10 @@ class HistoryDelta:
 @dataclass
 class Order:
     """
-    Runtime execution instance (Holonic Product/Process Order) bound to a `WorkflowModel`.
+    Instancia de ejecución (Orden Holónica) desacoplada de su modelo formal `WorkflowModel`.
 
-    Invariant: For Petri Net configurations (integer-valued place maps),
-    `current_config` stores ONLY active places with tokens > 0.
+    Invariante de dispersión: cuando representa una Red de Petri (mapa lugar -> fichas),
+    `current_config` almacena exclusivamente los lugares activos con fichas > 0.
     """
 
     id: str | int
@@ -112,8 +114,8 @@ class Order:
     @staticmethod
     def _sanitize_config(config: Mapping[str, Any]) -> dict[str, Any]:
         """
-        Preserves DFA/PDA configurations (`state` / `stack`) while enforcing
-        strict sparsity (`tokens > 0`) on Petri Net marking dictionaries.
+        Preserva configuraciones de DFA/PDA (`state` y `stack`) y aplica el invariante
+        de dispersión estricta (`tokens > 0`) sobre marcados de Redes de Petri.
         """
         if not config:
             return {}
@@ -142,7 +144,7 @@ class Order:
         parent_order_id: str | int | None = None,
         process_model_id: str | int | None = None,
     ) -> Order:
-        """Spawns a fresh `ACTIVE` Order initialized at `model.get_initial_config()`."""
+        """Crea una nueva `Order` en estado `ACTIVE` inicializada con `model.get_initial_config()`."""
         return cls(
             id=order_id,
             process_model_id=process_model_id if process_model_id is not None else model.id,
@@ -161,8 +163,9 @@ class Order:
         timestamp: datetime | None = None,
     ) -> EvaluationResult:
         """
-        Evaluates `action` against `model`, updates `current_config` sparsely,
-        appends a `HistoryDelta`, updates `status`, and returns `EvaluationResult`.
+        Evalúa `action` mediante `model`, actualiza `current_config` de forma dispersa,
+        añade el registro incremental `HistoryDelta`, actualiza `status` (aceptación/deadlock)
+        y retorna el `EvaluationResult`.
         """
         if self.status != OrderStatus.ACTIVE:
             raise OrderClosedError(
@@ -192,7 +195,7 @@ class Order:
         return result
 
     def complete_if_accepted(self, model: WorkflowModel) -> bool:
-        """Marks an active Order as COMPLETED if its current configuration is accepted."""
+        """Marca una orden activa como `COMPLETED` si su configuración actual es aceptada por `model`."""
         if self.status == OrderStatus.ACTIVE and model.is_accepted(self.current_config):
             self.status = OrderStatus.COMPLETED
             return True

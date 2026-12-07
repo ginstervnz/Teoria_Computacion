@@ -1,13 +1,14 @@
 """
-Streamlit presentation layer for the Unified Formal Workflow Engine.
+Capa de presentación web en Streamlit para el Motor Unificado de Flujos de Trabajo.
 
-Strictly decoupled from SQL, YAML parsing, and formal evaluation: all lifecycle
-operations delegate to `WorkflowEngine` across three state-driven views:
-  - Phase 1: Knowledge Base (Load, Validate, Verify Soundness/SCT/CPM & Certify)
-  - Phase 2: Order Management (Spawn from Certified MySQL Models & Resume Orders)
-  - Phase 3: Live Execution, Hierarchical Graphviz, Batch Patterns & Diagnostics
+Estrictamente desacoplada de SQL, YAML y evaluación formal: delega toda operación
+en `WorkflowEngine` mediante navegación por estado (`st.session_state.nav_phase`)
+a través de tres vistas del ciclo de vida:
+  - Fase 1: Base de Conocimiento (carga, validación, aduana Soundness/SCT/CPM y certificación)
+  - Fase 2: Gestión de Órdenes (instanciación desde MySQL y reanudación padre/hijo)
+  - Fase 3: Ejecución en Vivo, grafos jerárquicos Graphviz DOT, lotes y `PetriDiagnostics`
 
-Run with:
+Ejecución:
     streamlit run unified_engine/interfaces/ui.py
 """
 
@@ -51,12 +52,12 @@ PHASES = [
 
 
 # =============================================================================
-# UI HELPERS & GRAPHVIZ DOT RENDERERS
+# AUXILIARES DE INTERFAZ Y RENDERIZADORES GRAPHVIZ DOT
 # =============================================================================
 
 
 def list_available_specs() -> list[Path]:
-    """Lists YAML specifications under `unified_engine/specs/` and workspace root."""
+    """Lista las especificaciones YAML disponibles en `unified_engine/specs/` y raíz."""
     found: list[Path] = []
     if SPECS_DIR.is_dir():
         found.extend(sorted(SPECS_DIR.glob("*.yaml")))
@@ -69,23 +70,23 @@ def list_available_specs() -> list[Path]:
 
 
 def humanize(text: str) -> str:
-    """Converts snake_case identifiers into readable display labels."""
+    """Convierte identificadores snake_case en etiquetas legibles para visualización."""
     return text.replace("_", " ").strip()
 
 
 def dot_escape(text: str) -> str:
-    """Escapes backslashes and double quotes for Graphviz DOT strings."""
+    """Escapa barras invertidas y comillas dobles para cadenas DOT de Graphviz."""
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def parse_batch_pattern(raw_text: str) -> list[str]:
-    """Splits a batch sequence separated by arrows (->), commas, semicolons, or newlines."""
+    """Divide una secuencia de eventos por lotes separada por `->`, comas, `;` o saltos de línea."""
     tokens = re.split(r"->|[,;\n]+", raw_text)
     return [tok.strip() for tok in tokens if tok.strip()]
 
 
 def inject_custom_css() -> None:
-    """Applies clean dark/light adaptive styling for cards, badges, and containers."""
+    """Inyecta estilos CSS adaptativos para tarjetas métricas, deltas formales e insignias."""
     st.markdown(
         """
         <style>
@@ -150,12 +151,12 @@ def build_petri_dot(
     last_step: dict[str, Any] | None = None,
 ) -> str:
     """
-    Builds a hierarchical Graphviz DOT diagram from sparse `Place` and `Transition`
-    objects. Renders:
-      - Process places as ellipses (gold when marked, green when accepted sink)
-      - Resource places as blue/red ellipses
-      - SCT Monitor places (`place_type == 'monitor'`) as dashed purple ellipses
-      - Transitions as boxes (blue when enabled, green when last fired)
+    Genera un grafo bipartito jerárquico en formato DOT de Graphviz a partir de
+    objetos dispersos `Place` y `Transition`:
+      - Lugares de proceso: elipses (dorado si activo, verde en sumidero aceptado).
+      - Lugares de recurso: elipses azul (libre) o rojo (ocupado).
+      - Lugares monitor SCT (`place_type == 'monitor'`): elipses moradas discontinuas.
+      - Transiciones: cajas (azul si habilitada en T_hab(M_k), verde si fue el último disparo).
     """
     enabled_ids = {t.id for t in petri_net.get_enabled_transitions(marking)}
     final_ids = set(petri_net.get_final_places())
@@ -180,7 +181,7 @@ def build_petri_dot(
         '  edge [fontname="Segoe UI, Arial", fontsize=9, fontcolor="#E2E8F0", color="#64748B", arrowsize=0.8];',
     ]
 
-    # Places (ellipses)
+    # Nodos de lugares (elipses) con conteo de fichas activas y delta del último disparo
     for p in petri_net.places.values():
         tokens = int(marking.get(p.id, 0))
         delta = int(deltas.get(p.id, 0))
@@ -218,7 +219,7 @@ def build_petri_dot(
             f'color="{border}", penwidth={pen}, label="{label}"];'
         )
 
-    # Transitions (boxes) and strictly sparse PRE/POST arcs
+    # Nodos de transiciones (cajas) y arcos dirigidos estrictamente dispersos (PRE / POST)
     for t in petri_net.transitions.values():
         uc_tag = " [UC]" if not t.is_controllable else ""
         label = dot_escape(f"{humanize(t.name)}\n({t.trigger}){uc_tag}")
@@ -274,7 +275,7 @@ def build_automaton_dot(
     rankdir: str = "LR",
     last_step: dict[str, Any] | None = None,
 ) -> str:
-    """Builds a Graphviz DOT state-transition graph for DFA (Type 3) or PDA (Type 2)."""
+    """Construye el grafo de estados DOT de Graphviz para DFA (Tipo 3) o PDA (Tipo 2)."""
     last_edge = None
     if last_step and last_step.get("formalism_type") in ("DFA", "PDA"):
         delta = last_step.get("delta", {})
@@ -333,7 +334,7 @@ def build_automaton_dot(
 
 
 def render_last_step_card(step: dict[str, Any] | None) -> None:
-    """Renders the formal state-equation / transition delta banner for the latest step."""
+    """Renderiza la tarjeta con la ecuación de estado M_{k+1} = M_k + C*u_k o transición delta."""
     if not step:
         return
     kind = step.get("formalism_type")
@@ -388,12 +389,12 @@ def render_last_step_card(step: dict[str, Any] | None) -> None:
 
 
 # =============================================================================
-# NAVIGATION & SIDEBAR ORDER SWITCHER
+# NAVEGACIÓN POR ESTADO Y SELECTOR RÁPIDO DE ÓRDENES EN BARRA LATERAL
 # =============================================================================
 
 
 def select_order_and_jump(order_id: int) -> None:
-    """Selects an order, resets transient step banners, and navigates to Phase 3."""
+    """Selecciona una orden, limpia avisos transitorios y navega directamente a la Fase 3."""
     st.session_state.active_order_id = int(order_id)
     st.session_state.nav_phase = PHASES[2]
     st.session_state.last_step = None
@@ -403,7 +404,7 @@ def select_order_and_jump(order_id: int) -> None:
 
 
 def render_sidebar(engine: WorkflowEngine) -> str:
-    """Renders state-driven phase navigation and a 1-click active order switcher."""
+    """Renderiza la navegación por estado del ciclo de vida y el selector rápido de órdenes."""
     if "nav_phase" not in st.session_state:
         st.session_state.nav_phase = PHASES[0]
 
@@ -456,7 +457,7 @@ def render_sidebar(engine: WorkflowEngine) -> str:
 
 
 # =============================================================================
-# PAGE INITIALIZATION & ENGINE FACADE
+# INICIALIZACIÓN DE PÁGINA Y FACHADA DEL MOTOR
 # =============================================================================
 
 st.set_page_config(page_title="Unified Formal Workflow Engine", layout="wide")
@@ -490,7 +491,7 @@ st.title("Unified Formal Workflow Engine")
 
 
 # =============================================================================
-# PHASE 1: KNOWLEDGE BASE (LOAD, VALIDATE, VERIFY & CERTIFY)
+# FASE 1: BASE DE CONOCIMIENTO (CARGA, VALIDACIÓN, VERIFICACIÓN Y CERTIFICACIÓN)
 # =============================================================================
 
 if active_phase == PHASES[0]:
@@ -609,7 +610,7 @@ if active_phase == PHASES[0]:
 
 
 # =============================================================================
-# PHASE 2: ORDER MANAGEMENT (SPAWN & RESUME)
+# FASE 2: GESTIÓN DE ÓRDENES (INSTANCIACIÓN Y REANUDACIÓN DESDE MYSQL)
 # =============================================================================
 
 elif active_phase == PHASES[1]:
@@ -679,7 +680,7 @@ elif active_phase == PHASES[1]:
 
 
 # =============================================================================
-# PHASE 3: LIVE EXECUTION, GRAPHVIZ & DIAGNOSTICS
+# FASE 3: EJECUCIÓN EN VIVO, GRAPHVIZ Y DIAGNÓSTICO OPERATIVO
 # =============================================================================
 
 elif active_phase == PHASES[2]:
@@ -703,7 +704,7 @@ elif active_phase == PHASES[2]:
             "SCT_PETRI" if isinstance(model, SupervisedPetriNet) else model.model_type
         )
 
-        # Header KPIs
+        # Indicadores principales de la orden activa
         m1, m2, m3, m4 = st.columns(4)
         parent_tag = f" (Parent #{order.parent_order_id})" if order.parent_order_id else ""
         m1.metric("Order ID", f"#{order.id}{parent_tag}")
@@ -716,7 +717,7 @@ elif active_phase == PHASES[2]:
         else:
             m4.metric("Current State", str(order.current_config.get("state", "-")))
 
-        # Trace & last step banner
+        # Barra de traza acumulada y tarjeta de delta del último paso
         trace_syms = [h.symbol for h in order.history]
         trace_str = "  →  ".join(trace_syms) if trace_syms else "ε (initial configuration)"
         st.markdown(f'<div class="trace-bar"><strong>Trace:</strong> {trace_str}</div>', unsafe_allow_html=True)
@@ -731,7 +732,7 @@ elif active_phase == PHASES[2]:
         if st.session_state.get("exec_error"):
             st.error(st.session_state.exec_error)
 
-        # Main Workspace: Graphviz + Interactive Action Cards
+        # Espacio principal: diagrama Graphviz y tarjetas interactivas de disparo
         col_graph, col_ctrl = st.columns([1.65, 1])
 
         with col_graph:
@@ -878,7 +879,7 @@ elif active_phase == PHASES[2]:
                     else:
                         st.warning(f"Executed {br['completed_steps']} step(s); order is still {br['status']}.")
 
-        # Full-width bottom tabs for clean readability
+        # Pestañas inferiores a ancho completo: auditoría delta, diagnóstico CPM y marcado disperso
         st.divider()
         tab_audit, tab_diag, tab_marking = st.tabs(
             [

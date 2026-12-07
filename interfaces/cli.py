@@ -1,12 +1,13 @@
 """
-Interactive CLI presentation layer for the Unified Formal Workflow Engine.
+Interfaz de línea de comandos (CLI) interactiva del Motor Unificado de Flujos de Trabajo.
 
-Mirrors the three-step lifecycle strictly via `WorkflowEngine`:
-  1. Knowledge Base — Load, Validate, Verify Soundness/SCT/CPM & Certify to MySQL.
-  2. Order Management — Spawn New Order or Resume Persisted Order.
-  3. Live Execution & Diagnostics — Step-by-step firing, batch patterns & PetriDiagnostics.
+Replica el ciclo de vida en 3 fases delegando estrictamente en `WorkflowEngine`
+(cero SQL y cero parseo directo en la capa de presentación):
+  1. Base de Conocimiento — Cargar, validar, verificar Soundness/SCT/CPM y certificar en MySQL.
+  2. Gestión de Órdenes   — Instanciar una nueva orden o reanudar una orden persistida.
+  3. Ejecución y Diagnóstico — Disparo paso a paso, lotes, historial delta y `PetriDiagnostics`.
 
-Run with:
+Ejecución:
     python unified_engine/interfaces/cli.py
 """
 
@@ -37,6 +38,7 @@ SPECS_DIR = PACKAGE_DIR / "specs"
 
 
 def _list_specs() -> list[Path]:
+    """Descubre archivos YAML disponibles en `unified_engine/specs/` y raíz."""
     paths: list[Path] = []
     if SPECS_DIR.is_dir():
         paths.extend(sorted(SPECS_DIR.glob("*.yaml")))
@@ -48,6 +50,7 @@ def _list_specs() -> list[Path]:
 
 
 def step_1_knowledge_base(engine: WorkflowEngine) -> None:
+    """Fase 1 CLI: selecciona un YAML y ejecuta la aduana Deploy-Time (`register_knowledge`)."""
     print("\n" + "=" * 68)
     print(" PHASE 1: KNOWLEDGE BASE — LOAD, VALIDATE & CERTIFY YAML")
     print("=" * 68)
@@ -100,6 +103,7 @@ def step_1_knowledge_base(engine: WorkflowEngine) -> None:
 
 
 def step_2_order_management(engine: WorkflowEngine) -> int | None:
+    """Fase 2 CLI: crea una orden desde un modelo certificado en MySQL o reanuda una existente."""
     print("\n" + "=" * 68)
     print(" PHASE 2: ORDER MANAGEMENT — SPAWN OR RESUME ORDER")
     print("=" * 68)
@@ -146,6 +150,7 @@ def step_2_order_management(engine: WorkflowEngine) -> int | None:
 
 
 def step_3_evolve_and_diagnose(engine: WorkflowEngine, order_id: int) -> None:
+    """Fase 3 CLI: bucle interactivo de disparo, lotes, auditoría delta y diagnóstico causal."""
     while True:
         order = engine.load_order(order_id)
         model = engine.load_process_definition(int(order.process_model_id))
@@ -228,6 +233,7 @@ def step_3_evolve_and_diagnose(engine: WorkflowEngine, order_id: int) -> None:
 
 
 def main() -> None:
+    """Punto de entrada principal de la CLI: inicializa esquema MySQL y lanza el menú de 3 fases."""
     print("[*] Initializing Unified Formal Workflow Engine (MySQL)...")
     try:
         init_db()

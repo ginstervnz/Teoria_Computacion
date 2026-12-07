@@ -1,7 +1,8 @@
 """
-Pure Python domain layer for the Unified Formal Workflow Engine.
+Capa de dominio en Python puro para el Motor Unificado de Flujos de Trabajo Formales.
 
-Contains zero infrastructure dependencies (no SQL, UI frameworks, or YAML I/O).
+Mantiene aislamiento total frente a infraestructura: cero SQL, cero Streamlit y cero
+parseo de YAML. Define exclusivamente las entidades matemáticas y ontológicas PPR.
 """
 
 from unified_engine.domain.models import (

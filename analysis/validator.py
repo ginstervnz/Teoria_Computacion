@@ -1,11 +1,11 @@
 """
-Two-level syntactic and ontological validator for bilingual YAML workflow specs.
+Validador en dos niveles (sintáctico y ontológico) para especificaciones YAML bilingües.
 
-Validation levels:
-  1. SYNTACTIC  : YAML grammar, root mapping structure, required keys, and field types.
-  2. ONTOLOGICAL: Mathematical coherence and referential integrity across states,
-                  alphabets, stacks, places, transitions, directed arcs, resources,
-                  and GMEC supervisory constraints.
+Niveles de validación aplicados antes de instanciar cualquier objeto de dominio:
+  1. SYNTACTIC   : Gramática YAML, estructura de mapeo raíz, claves obligatorias y tipos.
+  2. ONTOLOGICAL : Coherencia matemática e integridad referencial (disjunción P ∩ T = ∅,
+                   bipartición de arcos, existencia de lugares/recursos, determinismo,
+                   pertenencia a Q/Sigma/Gamma y validez de restricciones GMEC).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ GMEC_KEYS: tuple[str, ...] = (
 
 
 class ValidationError(WorkflowDomainError):
-    """Raised when a workflow YAML specification fails syntactic or ontological checks."""
+    """Se lanza cuando una especificación YAML incumple el nivel sintáctico u ontológico."""
 
     def __init__(
         self,
@@ -55,7 +55,7 @@ class ValidationError(WorkflowDomainError):
 
 @dataclass(frozen=True)
 class ValidationReport:
-    """Validated and canonicalized specification ready for domain instantiation."""
+    """Resultado de validación con la especificación normalizada lista para instanciación."""
 
     detected_type: DetectedModelType
     normalized_spec: dict[str, Any]
@@ -63,7 +63,7 @@ class ValidationReport:
 
 
 class WorkflowValidator:
-    """Two-level structural (syntactic) and semantic (ontological) YAML validator."""
+    """Validador estructural (sintáctico) y semántico (ontológico) para especificaciones YAML."""
 
     @classmethod
     def validate_file(cls, yaml_path: str | Path) -> ValidationReport:
@@ -117,7 +117,7 @@ class WorkflowValidator:
 
     @staticmethod
     def detect_model_type(spec: Mapping[str, Any]) -> DetectedModelType:
-        """Auto-detects DFA, PDA, PetriNet, or SupervisedPetriNet from bilingual keys."""
+        """Autodetecta DFA, PDA, PetriNet o SupervisedPetriNet según las claves bilingües del YAML."""
         is_petri = any(
             k in spec
             for k in ("places", "lugares", "transiciones_petri", "arcs", "arcos")
@@ -157,7 +157,7 @@ class WorkflowValidator:
         return model_id.strip(), model_name.strip()
 
     # =========================================================================
-    # DFA / PDA SYNTACTIC & ONTOLOGICAL VALIDATION
+    # VALIDACIÓN SINTÁCTICA Y ONTOLÓGICA: DFA / PDA
     # =========================================================================
 
     @classmethod
@@ -254,7 +254,7 @@ class WorkflowValidator:
         if errors:
             raise ValidationError("SYNTACTIC", errors, warnings)
 
-        # Build canonical normalized dictionary for Level 2 ontological checks
+        # Construye el diccionario canónico normalizado para el Nivel 2 (validación ontológica)
         states_declared = raw_states is not None
         states_list: list[str] = []
         marked_from_states: list[str] = []
@@ -400,7 +400,7 @@ class WorkflowValidator:
             norm["controllable_events"] = list(inferred_alpha)
             warnings.append("Event list 'events'/'eventos' was omitted; inferred Sigma from transitions.")
 
-        # Determinism check
+        # Verificación de determinismo sobre delta (pares (q, e) o tripletas (q, e, Z))
         seen_keys: set[tuple[str, ...]] = set()
         adjacency: dict[str, set[str]] = {s: set() for s in q_set}
         for idx, tr in enumerate(transitions, start=1):
@@ -417,7 +417,7 @@ class WorkflowValidator:
             if tr["from"] in adjacency:
                 adjacency[tr["from"]].add(tr["to"])
 
-        # PDA stack alphabet coherence
+        # Coherencia del alfabeto de pila Gamma y símbolo base Z0 para PDA
         if is_pda:
             raw_gamma: list[str] = norm["stack_alphabet"]
             if len(raw_gamma) != len(set(raw_gamma)):
@@ -437,7 +437,7 @@ class WorkflowValidator:
                             f"PDA transition #{idx}: pushed symbol '{sym}' is not in Gamma."
                         )
 
-        # Graph reachability from q0 & structural deadlock detection
+        # Alcanzabilidad estructural desde q0 y detección de bloqueos (deadlocks en estados no finales)
         if q0 in q_set:
             visited: set[str] = {q0}
             queue: list[str] = [q0]
@@ -463,7 +463,7 @@ class WorkflowValidator:
             raise ValidationError("ONTOLOGICAL", errors, warnings)
 
     # =========================================================================
-    # PETRI NET / SUPERVISED PETRI NET SYNTACTIC & ONTOLOGICAL VALIDATION
+    # VALIDACIÓN SINTÁCTICA Y ONTOLÓGICA: REDES DE PETRI / SCT
     # =========================================================================
 
     @classmethod
@@ -518,7 +518,7 @@ class WorkflowValidator:
         if errors:
             raise ValidationError("SYNTACTIC", errors, warnings)
 
-        # Validate element shapes
+        # Valida la forma estructural de lugares, recursos, transiciones, arcos y monitores GMEC
         m0_map: dict[str, Any] = dict(raw_m0 or {})
         mf_map: dict[str, Any] = dict(raw_mf or {})
         resource_place_hints: set[str] = set()
@@ -619,7 +619,7 @@ class WorkflowValidator:
             else:
                 errors.append(f"Place #{idx} must be a string ID or mapping.")
 
-        # Update inferred resource capacities from place initial_tokens if string shorthand was used
+        # Sincroniza capacidades inferidas de recursos a partir de initial_tokens cuando se declaran por nombre
         place_tok_lookup = {p["id"]: p["initial_tokens"] for p in norm_places}
         known_res_ids = {r["id"] for r in norm_resources}
         for r in norm_resources:
@@ -817,7 +817,7 @@ class WorkflowValidator:
             if r["capacity"] < 1:
                 errors.append(f"Resource '{r['id']}' capacity must be >= 1 (got {r['capacity']}).")
 
-        # Validate inline pre/post maps and resource references on transitions
+        # Valida mapas dispersos pre/post y referencias a recursos emisor/receptor en cada transición
         trans_by_id = {t["id"]: t for t in norm["transitions"]}
         for t in norm["transitions"]:
             tid = t["id"]
@@ -842,7 +842,7 @@ class WorkflowValidator:
                         f"Transition '{tid}' {role_key} '{ref_res}' is not declared in 'resources' / 'recursos'."
                     )
 
-        # Validate bipartite arc list and fold into sparse pre/post maps
+        # Valida bipartición estricta (P x T) U (T x P) de la lista de arcos y los pliega en pre/post dispersos
         for idx, arc in enumerate(norm["arcs"], start=1):
             src, dst, w = arc["from"], arc["to"], arc["weight"]
             if w <= 0:
@@ -867,14 +867,14 @@ class WorkflowValidator:
                     f"Arc #{idx} ('{src}' -> '{dst}') references undefined node(s): {missing}."
                 )
 
-        # Verify no transition is completely disconnected
+        # Verifica que ninguna transición quede aislada sin arcos de entrada ni salida
         for t in norm["transitions"]:
             if not t["pre"] and not t["post"]:
                 errors.append(
                     f"Transition '{t['id']}' is disconnected (both 'pre' and 'post' are empty)."
                 )
 
-        # Verify at least one termination condition is declared
+        # Exige al menos una condición de aceptación (lugar final o marcado objetivo explícito)
         has_final_place = any(p["is_final"] for p in norm["places"])
         has_final_marking = any(v > 0 for v in norm["final_marking"].values())
         if not has_final_place and not has_final_marking:
@@ -882,7 +882,7 @@ class WorkflowValidator:
                 "Petri Net must declare at least one final place ('final: true') or non-empty 'final_marking'."
             )
 
-        # Validate GMEC constraints
+        # Valida integridad referencial de las restricciones GMEC (solo lugares de planta)
         seen_c_ids: set[str] = set()
         for c in norm["constraints"]:
             cid = c["id"]

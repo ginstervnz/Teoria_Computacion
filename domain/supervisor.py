@@ -1,16 +1,17 @@
 """
-Ramadge-Wonham Supervisory Control Theory (SCT) via Moody & Antsaklis GMEC monitors.
+Teoría de Control Supervisor (SCT) de Ramadge-Wonham mediante monitores GMEC (Moody & Antsaklis).
 
-Synthesizes monitor places P_c for Generalized Mutual Exclusion Constraints:
-    sum_{p in P_plant} L[p] * M(p) <= b
+Sintetiza dinámicamente lugares monitores P_c a partir de restricciones lineales
+de exclusión mutua generalizada (GMEC):
+    sum_{p in P_planta} L[p] * M(p) <= b
 
-Monitor incidence and initial slack marking (evaluated strictly sparsely):
+Incidencia del monitor y holgura inicial (calculadas en forma estrictamente dispersa):
     C_c(t) = -sum_{p in dom(L)} L[p] * (Post(p, t) - Pre(p, t))
     M_c0   = b - sum_{p in dom(L)} L[p] * M_0(p)
 
-Ramadge-Wonham Admissibility Criterion (Sigma_uc subset S(w)):
-    A monitor place may NEVER consume tokens (C_c(t) < 0) from an uncontrollable
-    transition (t.is_controllable == False), nor yield M_c0 < 0.
+Criterio de Admisibilidad de Ramadge-Wonham (Sigma_uc subconjunto de S(w)):
+    Un lugar monitor JAMÁS puede consumir fichas (C_c(t) < 0) de una transición no
+    controlable (`is_controllable == False`), ni producir holgura inicial M_c0 < 0.
 """
 
 from __future__ import annotations
@@ -29,15 +30,15 @@ from unified_engine.domain.models import (
 
 
 class SupervisorAdmissibilityError(WorkflowDomainError):
-    """Raised when a GMEC monitor violates Ramadge-Wonham controllability or M0 feasibility."""
+    """Se lanza cuando una restricción GMEC viola la controlabilidad de Ramadge-Wonham o la factibilidad en M0."""
 
 
 @dataclass(frozen=True)
 class GMECConstraint:
     """
-    Generalized Mutual Exclusion Constraint: sum_{p} weights[p] * M(p) <= bound.
+    Restricción Lineal de Exclusión Mutua Generalizada: sum_{p} weights[p] * M(p) <= bound.
 
-    `weights` is stored strictly sparsely (zero weights are stripped).
+    El vector de pesos `weights` (L) se almacena de forma estrictamente dispersa (sin ceros).
     """
 
     id: str
@@ -64,14 +65,14 @@ class GMECConstraint:
         object.__setattr__(self, "bound", int(self.bound))
 
     def evaluate_lhs(self, marking: Mapping[str, int]) -> int:
-        """Computes L * M_p sparsely over places in dom(weights)."""
+        """Evalúa el producto escalar disperso L * M_p sobre los lugares en dom(weights)."""
         return sum(
             weight * int(marking.get(p_id, 0))
             for p_id, weight in self.weights.items()
         )
 
     def is_satisfied(self, marking: Mapping[str, int]) -> bool:
-        """Returns True iff L * M_p <= bound."""
+        """Retorna True si el marcado satisface la desigualdad L * M_p <= bound."""
         return self.evaluate_lhs(marking) <= self.bound
 
     def to_dict(self) -> dict[str, Any]:
@@ -94,11 +95,11 @@ class GMECConstraint:
 
 class SupervisedPetriNet(PetriNet):
     """
-    Petri Net extended with algebraic Ramadge-Wonham / Moody-Antsaklis GMEC supervisors.
+    Red de Petri extendida con síntesis algebraica de supervisores SCT (Ramadge-Wonham / GMEC).
 
-    Dynamically synthesizes and injects `Place(place_type='monitor')` nodes and
-    sparse control arcs into controllable plant transitions while guaranteeing
-    that uncontrollable transitions are never inhibited.
+    Inyecta dinámicamente nodos `Place(place_type='monitor')` y arcos de control dispersos
+    sobre las transiciones controlables de la planta, garantizando matemáticamente que
+    ninguna transición no controlable (Sigma_uc) sea inhibida.
     """
 
     def __init__(
@@ -113,7 +114,7 @@ class SupervisedPetriNet(PetriNet):
         version: str = "1.0",
         description: str = "",
     ) -> None:
-        # Deep-copy transitions' pre/post maps so monitor arc injection does not mutate caller objects
+        # Clona los mapas pre/post de cada transición para que la inyección de arcos no mute los objetos del llamador
         trans_source = (
             transitions.values() if isinstance(transitions, Mapping) else transitions
         )
@@ -153,8 +154,8 @@ class SupervisedPetriNet(PetriNet):
 
     def add_constraint(self, constraint: GMECConstraint) -> Place:
         """
-        Validates Ramadge-Wonham admissibility and dynamically injects a monitor
-        `Place(place_type='monitor')` enforcing `constraint` into the net.
+        Valida la admisibilidad de Ramadge-Wonham e inyecta dinámicamente un lugar
+        `Place(place_type='monitor')` que impone `constraint` sobre la red de planta.
         """
         if constraint.id in self.places or constraint.id in self.transitions:
             raise WorkflowDomainError(
@@ -172,7 +173,7 @@ class SupervisedPetriNet(PetriNet):
                     f"GMECConstraint '{constraint.id}' must reference plant places, not monitor '{p_id}'."
                 )
 
-        # 1. Sparse monitor row synthesis: C_c(t) = -sum_{p in dom(L)} L[p] * C_p(p, t)
+        # 1. Síntesis dispersa de la fila del monitor: C_c(t) = -sum_{p in dom(L)} L[p] * C_p(p, t)
         sparse_c_row: dict[str, int] = {}
         weight_places = set(constraint.weights.keys())
 
@@ -188,8 +189,8 @@ class SupervisedPetriNet(PetriNet):
             if c_val != 0:
                 sparse_c_row[t.id] = c_val
 
-        # 2. Ramadge-Wonham Admissibility Check:
-        #    A monitor cannot consume tokens (C_c(t) < 0) from an uncontrollable transition.
+        # 2. Verificación de Admisibilidad de Ramadge-Wonham:
+        #    Un monitor no puede consumir fichas (C_c(t) < 0) de una transición no controlable.
         for t_id, c_val in sparse_c_row.items():
             t = self.transitions[t_id]
             if c_val < 0 and not t.is_controllable:
@@ -198,7 +199,7 @@ class SupervisedPetriNet(PetriNet):
                     f"transition '{t.id}' (trigger='{t.trigger}', C_c={c_val})."
                 )
 
-        # 3. Initial slack marking: M_c0 = b - L * M_p0
+        # 3. Marcado inicial de holgura del monitor: M_c0 = b - L * M_p0
         lhs_m0 = sum(
             weight * self.places[p_id].initial_tokens
             for p_id, weight in constraint.weights.items()
@@ -210,7 +211,7 @@ class SupervisedPetriNet(PetriNet):
                 f"L * M0 <= {constraint.bound} (M_c0 = {m0_c} < 0)."
             )
 
-        # 4. Inject monitor place and sparse pre/post control arcs
+        # 4. Inyección del lugar monitor y sus arcos dispersos de entrada/salida (solo C_c != 0)
         monitor_place = Place(
             id=constraint.id,
             name=constraint.description or constraint.id,
@@ -238,7 +239,7 @@ class SupervisedPetriNet(PetriNet):
         bound: int,
         description: str = "",
     ) -> Place:
-        """Convenience builder matching Arturo's `add_gmec_monitor` signature in English."""
+        """Constructor de conveniencia para sintetizar e inyectar un monitor GMEC directamente."""
         constraint = GMECConstraint(
             id=monitor_id,
             weights=dict(weights),
@@ -249,8 +250,8 @@ class SupervisedPetriNet(PetriNet):
 
     def sync_marking_monitors(self, marking: Mapping[str, int]) -> dict[str, int]:
         """
-        Recomputes sparse slack tokens M_c = b - L * M_p for all active GMEC monitors
-        given a live marking `marking` (useful after dynamic runtime monitor injection).
+        Recalcula las fichas de holgura M_c = b - L * M_p de todos los monitores activos
+        para un marcado vivo `marking` (útil al inyectar restricciones dinámicamente).
         """
         synced: dict[str, int] = {
             str(p_id): int(tokens)
@@ -279,7 +280,7 @@ class SupervisedPetriNet(PetriNet):
         ]
         synthesized_ids = {c.id for c in constraints}
 
-        # Strip already-synthesized monitor places and arcs so `add_constraint` re-injects cleanly
+        # Descarta los lugares monitor y arcos ya sintetizados para que `add_constraint` los reconstruya sin duplicación
         plant_places = [
             Place.from_dict(p)
             for p in data.get("places", [])

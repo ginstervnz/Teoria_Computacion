@@ -1,12 +1,11 @@
 """
-Pure `mysql-connector-python` repository isolating all SQL persistence operations.
+Repositorio en `mysql-connector-python` puro que aísla el 100% de las consultas SQL.
 
-Guarantees:
-  - Every cursor is deterministic and leak-free via `with closing(conn.cursor())`.
-  - Petri Nets pass `SoundnessAnalyzer` before database persistence.
-  - Zero dense matrices: only strictly positive `PRE` and `POST` arcs are stored.
-  - Live `orders` store ONLY active places (> 0) for Petri Nets, and
-    `order_history_deltas` stores ONLY the incremental transition delta.
+Garantías arquitectónicas:
+  - Cierre determinista de cada cursor mediante `with closing(self.conn.cursor())`.
+  - Las Redes de Petri pasan por `SoundnessAnalyzer` antes de persistirse en MySQL.
+  - Cero matrices densas: únicamente se insertan arcos `PRE`/`POST` con peso > 0.
+  - `orders` guarda solo el marcado activo (> 0) y `order_history_deltas` solo el delta.
 """
 
 from __future__ import annotations
@@ -34,23 +33,23 @@ from unified_engine.domain.supervisor import GMECConstraint, SupervisedPetriNet
 
 
 class WorkflowRepository:
-    """Data-mapper repository translating domain objects to/from normalized MySQL tables."""
+    """Patrón Data Mapper que traduce entidades de dominio hacia/desde las 8 tablas MySQL."""
 
     def __init__(self, conn: Any) -> None:
         self.conn = conn
 
     # =========================================================================
-    # PROCESS DEFINITIONS & RESOURCES (MODEL LAYER)
+    # DEFINICIONES DE PROCESO Y RECURSOS (CAPA DE MODELO)
     # =========================================================================
 
     def save_resource(self, resource: Resource) -> None:
-        """Upserts a single `Resource` into the `resources` catalog table."""
+        """Inserta o actualiza un `Resource` en el catálogo relacional `resources`."""
         with closing(self.conn.cursor()) as cursor:
             self._upsert_resource_cursor(cursor, resource)
         self.conn.commit()
 
     def list_resources(self) -> list[Resource]:
-        """Returns all registered `Resource` objects ordered by ID."""
+        """Retorna todos los objetos `Resource` registrados ordenados por ID."""
         with closing(self.conn.cursor(dictionary=True)) as cursor:
             cursor.execute(
                 "SELECT id, name, resource_type, capacity FROM resources ORDER BY id ASC"
@@ -75,13 +74,12 @@ class WorkflowRepository:
         cpm_report: CriticalPathReport | None = None,
     ) -> int:
         """
-        Persists or updates a `DFA`, `PDA`, `PetriNet`, or `SupervisedPetriNet`
-        across the normalized schema (`process_definitions`, `places`, `transitions`,
-        `sparse_arcs`, `automata_transitions`, and `resources`).
+        Persiste o actualiza un `DFA`, `PDA`, `PetriNet` o `SupervisedPetriNet` en las
+        tablas normalizadas (`process_definitions`, `places`, `transitions`, `sparse_arcs`,
+        `automata_transitions` y `resources`) dentro de una única transacción atómica.
 
-        For Petri Nets, executes `SoundnessAnalyzer.analyze` (raising `SoundnessError`
-        when `verify_soundness=True` and the net is unsound) and `PetriDiagnostics.compute_critical_path`
-        unless precomputed reports are supplied by the caller.
+        En Redes de Petri exige aprobación de `SoundnessAnalyzer` y calcula CPM Lead Time
+        salvo que el orquestador suministre los reportes ya precalculados.
         """
         formalism = self._map_formalism_type(model)
         is_sound = True
@@ -172,7 +170,7 @@ class WorkflowRepository:
                     )
                 process_id = int(proc_row[0])
 
-                # Refresh child structural rows cleanly within the same transaction
+                # Reemplaza las filas estructurales hijas de forma atómica preservando `process_id` para órdenes existentes
                 cursor.execute("DELETE FROM sparse_arcs WHERE process_id = %s", (process_id,))
                 cursor.execute("DELETE FROM transitions WHERE process_id = %s", (process_id,))
                 cursor.execute("DELETE FROM places WHERE process_id = %s", (process_id,))
@@ -192,7 +190,7 @@ class WorkflowRepository:
             raise
 
     def list_process_definitions(self) -> list[dict[str, Any]]:
-        """Lists summary records of all persisted business process definitions."""
+        """Lista los resúmenes de todas las definiciones de proceso certificadas en MySQL."""
         with closing(self.conn.cursor(dictionary=True)) as cursor:
             cursor.execute(
                 """
@@ -221,7 +219,7 @@ class WorkflowRepository:
         ]
 
     def load_process_definition(self, process_id: int) -> WorkflowModel:
-        """Reconstructs the full OOP `WorkflowModel` (`DFA`, `PDA`, `PetriNet`, or `SupervisedPetriNet`)."""
+        """Reconstruye el objeto OOP completo (`DFA`, `PDA`, `PetriNet` o `SupervisedPetriNet`) desde MySQL."""
         with closing(self.conn.cursor(dictionary=True)) as cursor:
             cursor.execute(
                 """
@@ -285,7 +283,7 @@ class WorkflowRepository:
             raise WorkflowDomainError(f"Unknown formalism_type '{formalism}' in database.")
 
     # =========================================================================
-    # ORDERS & INCREMENTAL DELTAS (INSTANCE & HISTORY LAYERS)
+    # ÓRDENES Y DELTAS INCREMENTALES (CAPAS DE INSTANCIA E HISTORIA)
     # =========================================================================
 
     def create_order(
@@ -297,8 +295,8 @@ class WorkflowRepository:
         initial_config: Mapping[str, Any] | None = None,
     ) -> Order:
         """
-        Spawns a new `ACTIVE` order row in `orders` storing ONLY active places (> 0)
-        for Petri Nets (or initial state/stack for DFA/PDA).
+        Inserta una nueva orden `ACTIVE` en `orders` guardando únicamente lugares activos (> 0)
+        para Redes de Petri (o el estado/pila inicial para DFA/PDA).
         """
         if initial_config is not None:
             raw_cfg = dict(initial_config)
@@ -340,7 +338,7 @@ class WorkflowRepository:
         )
 
     def load_order(self, order_id: int) -> Order:
-        """Reconstructs an `Order` and its chronological `HistoryDelta` list from MySQL."""
+        """Reconstruye una `Order` y su lista cronológica de `HistoryDelta` desde MySQL."""
         with closing(self.conn.cursor(dictionary=True)) as cursor:
             cursor.execute(
                 """
@@ -379,7 +377,7 @@ class WorkflowRepository:
                 if isinstance(row["delta_json"], str)
                 else dict(row["delta_json"] or {})
             )
-            # Use transition_key when present so PetriDiagnostics maps directly to Transition.id
+            # Prioriza `transition_key` cuando existe para que `PetriDiagnostics` enlace directamente con `Transition.id`
             effective_symbol = str(row["transition_key"] or row["symbol"])
             history.append(
                 HistoryDelta(
@@ -405,7 +403,7 @@ class WorkflowRepository:
         )
 
     def get_order_timestamps(self, order_id: int) -> dict[str, datetime]:
-        """Returns UTC `created_at` and `updated_at` timestamps for an `Order`."""
+        """Retorna las marcas temporales UTC `created_at` y `updated_at` de una `Order`."""
         with closing(self.conn.cursor(dictionary=True)) as cursor:
             cursor.execute(
                 "SELECT created_at, updated_at FROM orders WHERE id = %s",
@@ -426,7 +424,7 @@ class WorkflowRepository:
         status: OrderStatus | str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Lists persisted orders joined with their process definition metadata."""
+        """Lista las órdenes persistidas enlazadas con los metadatos de `process_definitions`."""
         clauses: list[str] = []
         params: list[Any] = []
         if process_id is not None:
@@ -488,9 +486,8 @@ class WorkflowRepository:
         transition_key: str | None = None,
     ) -> int:
         """
-        Atomically appends an incremental `HistoryDelta` to `order_history_deltas`
-        and updates `orders.current_config_json` (strictly active places > 0 for
-        Petri Nets) and `orders.status`.
+        Registra atómicamente el `HistoryDelta` incremental en `order_history_deltas` y
+        actualiza `orders.current_config_json` (solo lugares activos > 0 en Petri) y `orders.status`.
         """
         entry = delta_entry if delta_entry is not None else (
             order.history[-1] if order.history else None
@@ -512,7 +509,7 @@ class WorkflowRepository:
 
         try:
             with closing(self.conn.cursor()) as cursor:
-                # Ensure ad-hoc sender/receiver IDs satisfy FK integrity in `resources`
+                # Garantiza integridad referencial en `resources` si se registró un emisor/receptor ad-hoc
                 for res_id in (entry.sender, entry.receiver):
                     if res_id:
                         self._ensure_resource_exists_cursor(cursor, res_id)
@@ -563,8 +560,8 @@ class WorkflowRepository:
         status: OrderStatus | str = OrderStatus.COMPLETED,
     ) -> bool:
         """
-        Transitions an `ACTIVE` order to `status` (default `COMPLETED`).
-        When `model` is provided and `status == COMPLETED`, verifies `model.is_accepted` first.
+        Cambia el estado de una orden `ACTIVE` a `status` (por defecto `COMPLETED`).
+        Si se provee `model` y el destino es `COMPLETED`, verifica primero `model.is_accepted`.
         """
         target_status = OrderStatus(str(status))
         order = self.load_order(order_id)
@@ -589,7 +586,7 @@ class WorkflowRepository:
             raise
 
     # =========================================================================
-    # INTERNAL PERSISTENCE & RECONSTRUCTION HELPERS
+    # AUXILIARES INTERNOS DE PERSISTENCIA Y RECONSTRUCCIÓN OOP
     # =========================================================================
 
     @staticmethod
@@ -634,7 +631,7 @@ class WorkflowRepository:
         process_id: int,
         model: PetriNet,
     ) -> None:
-        # 1. Upsert all declared resources and ensure transition sender/receiver FKs exist
+        # 1. Upsert de recursos declarados y garantía de FK para emisor/receptor en transiciones
         for res in model.resources.values():
             self._upsert_resource_cursor(cursor, res)
         for t in model.transitions.values():
@@ -643,7 +640,7 @@ class WorkflowRepository:
             if t.receiver_resource and t.receiver_resource not in model.resources:
                 self._ensure_resource_exists_cursor(cursor, t.receiver_resource)
 
-        # 2. Insert Places
+        # 2. Inserción de lugares normalizados en `places`
         place_db_ids: dict[str, int] = {}
         for p in model.places.values():
             cursor.execute(
@@ -657,7 +654,7 @@ class WorkflowRepository:
             )
             place_db_ids[p.id] = int(cursor.lastrowid)
 
-        # 3. Insert Transitions and strictly non-zero Sparse Arcs
+        # 3. Inserción de transiciones y arcos estrictamente dispersos (weight > 0) en `sparse_arcs`
         for t in model.transitions.values():
             cursor.execute(
                 """
@@ -867,7 +864,7 @@ class WorkflowRepository:
             else:
                 post_by_tid[t_db_id][p_key] = w
 
-        # Load referenced Resource entities
+        # Reconstruye los objetos `Resource` referenciados por la red o sus transiciones
         ref_res_ids: set[str] = set(meta.get("resource_ids", []))
         for tr in trans_rows:
             if tr["sender_resource"]:

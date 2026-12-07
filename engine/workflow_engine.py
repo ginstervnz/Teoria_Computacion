@@ -1,15 +1,15 @@
 """
-Stateless orchestrator enforcing the three-phase formal workflow lifecycle.
+Orquestador stateless que impone la separación estricta del ciclo de vida en 3 fases.
 
-Lifecycle separation:
-  - Phase 1 (`register_knowledge`): Parse YAML -> Validate syntax/ontology ->
-    Verify Soundness & CPM (mandatory gate: unsound nets never touch MySQL) ->
-    Persist normalized process definition.
-  - Phase 2 (`create_order`)      : Load pre-validated model from MySQL (zero
-    soundness re-computation) -> Spawn live `Order` with sparse initial config.
-  - Phase 3 (`evolve_order`)      : Load `Order` + model -> Evaluate sparse
-    transition -> Persist incremental `HistoryDelta` + active config atomically ->
-    Optionally chain child/parent orders via `target_process_trigger`.
+Separación arquitectónica del ciclo de vida:
+  - Fase 1 (`register_knowledge`): Parsea YAML -> Valida sintaxis y ontología ->
+    Verifica Soundness y CPM (aduana obligatoria: redes no Sound jamás tocan MySQL) ->
+    Persiste la definición normalizada una sola vez.
+  - Fase 2 (`create_order`)      : Carga el modelo ya certificado desde MySQL (sin
+    re-ejecutar BFS de Soundness) -> Instancia `Order` con configuración inicial dispersa (> 0).
+  - Fase 3 (`evolve_order`)      : Carga `Order` + modelo -> Evalúa transición dispersa ->
+    Persiste atómicamente `HistoryDelta` y configuración activa -> Opcionalmente encadena
+    órdenes hijo/padre mediante `target_process_trigger` y `parent_order_id`.
 """
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ from unified_engine.persistence.repository import WorkflowRepository
 
 class WorkflowEngine:
     """
-    Stateless application orchestrator coordinating domain models, formal
-    analyzers, and `WorkflowRepository`.
+    Orquestador de aplicación sin estado (stateless) que coordina los modelos de dominio,
+    los analizadores formales y `WorkflowRepository`.
     """
 
     def __init__(
@@ -47,7 +47,7 @@ class WorkflowEngine:
 
     @contextmanager
     def _repo_scope(self) -> Iterator[WorkflowRepository]:
-        """Yields a `WorkflowRepository`, opening/closing a DB connection if needed."""
+        """Provee un `WorkflowRepository` abriendo y cerrando la conexión MySQL automáticamente."""
         if self._repository is not None:
             yield self._repository
             return
@@ -62,14 +62,14 @@ class WorkflowEngine:
             conn.close()
 
     # =========================================================================
-    # PHASE 1: KNOWLEDGE REGISTRATION & DEPLOY-TIME VERIFICATION GATE
+    # FASE 1: REGISTRO DE CONOCIMIENTO Y ADUANA DEPLOY-TIME
     # =========================================================================
 
     def register_knowledge(self, yaml_path: str | Path) -> dict[str, Any]:
         """
-        Parses and validates a YAML specification, enforces deploy-time soundness
-        verification for Petri Nets (aborting before any SQL write on `SoundnessError`),
-        computes Phase 1 CPM Lead Time, and persists the normalized process model.
+        Parsea y valida una especificación YAML, ejecuta la aduana de Soundness para
+        Redes de Petri (abortando antes de cualquier escritura SQL ante `SoundnessError`),
+        calcula el Lead Time nominal (CPM) y persiste la definición normalizada en MySQL.
         """
         model, val_report = YamlWorkflowParser.parse_file_with_report(yaml_path)
         return self._verify_and_persist_model(model, warnings=val_report.warnings)
@@ -79,7 +79,7 @@ class WorkflowEngine:
         yaml_content: str,
         source_name: str = "workflow_model",
     ) -> dict[str, Any]:
-        """Registers a YAML specification directly from an in-memory string."""
+        """Registra y certifica una especificación YAML directamente desde texto en memoria."""
         from unified_engine.analysis.validator import WorkflowValidator
 
         val_report = WorkflowValidator.validate_yaml(yaml_content, source_name=source_name)
@@ -96,7 +96,7 @@ class WorkflowEngine:
         cpm_rep: CriticalPathReport | None = None
 
         if isinstance(model, PetriNet):
-            # Strict gate: raises SoundnessError immediately if unsound; DB is untouched
+            # Aduana obligatoria: lanza SoundnessError de inmediato si es no Sound; MySQL permanece intacto
             soundness_rep = SoundnessAnalyzer.analyze(model, raise_on_error=True)
             cpm_rep = PetriDiagnostics.compute_critical_path(model)
 
@@ -127,7 +127,7 @@ class WorkflowEngine:
         }
 
     # =========================================================================
-    # PHASE 2: ORDER INSTANTIATION (NO SOUNDNESS RE-COMPUTATION)
+    # FASE 2: INSTANCIACIÓN DE ÓRDENES (SIN RE-VERIFICAR SOUNDNESS)
     # =========================================================================
 
     def create_order(
@@ -136,9 +136,9 @@ class WorkflowEngine:
         parent_order_id: int | None = None,
     ) -> Order:
         """
-        Loads a pre-validated `WorkflowModel` from MySQL without re-running
-        `SoundnessAnalyzer`, initializes an `Order` with its sparse initial
-        configuration (M0 > 0, q0, or q0 + [Z0]), and persists it.
+        Carga un `WorkflowModel` ya certificado desde MySQL sin re-ejecutar el BFS de
+        `SoundnessAnalyzer`, inicializa una `Order` con su configuración inicial dispersa
+        (M0 > 0, q0 o q0 + [Z0]) y la persiste en `orders`.
         """
         with self._repo_scope() as repo:
             model = repo.load_process_definition(process_id)
@@ -149,7 +149,7 @@ class WorkflowEngine:
             )
 
     # =========================================================================
-    # PHASE 3: RUNTIME DISCRETE EVENT EVOLUTION & PROCESS CHAINING
+    # FASE 3: EVOLUCIÓN EN VIVO POR EVENTOS DISCRETOS Y ENCADENAMIENTO
     # =========================================================================
 
     def evolve_order(
@@ -163,10 +163,9 @@ class WorkflowEngine:
         auto_chain: bool = True,
     ) -> dict[str, Any]:
         """
-        Loads `Order` and its `WorkflowModel` from MySQL, evaluates `event_or_trigger`
-        using sparse enabling & state equations, atomically records ONLY the
-        incremental `HistoryDelta` and updated active config, and optionally
-        chains child/parent orders when `target_process_trigger` is defined.
+        Carga `Order` y su `WorkflowModel` desde MySQL, evalúa `event_or_trigger` mediante
+        reglas dispersas, persiste atómicamente solo el `HistoryDelta` y la configuración
+        activa, y ejecuta encadenamiento padre-hijo si `target_process_trigger` está definido.
         """
         with self._repo_scope() as repo:
             order = repo.load_order(order_id)
@@ -249,12 +248,12 @@ class WorkflowEngine:
         timestamp: datetime | None = None,
     ) -> tuple[int | None, int | None]:
         """
-        Resolves `target_process_trigger` for holonic inter-order orchestration:
-          1. `"TargetProcess[:INITIAL_TRIGGER]"` or `"TargetProcess[.INITIAL_TRIGGER]"`:
-             spawns a linked child `Order(parent_order_id=source_order.id)` and
-             optionally fires `INITIAL_TRIGGER` on the newly spawned child.
-          2. Callback trigger matching an enabled action on `source_order.parent_order_id`:
-             propagates the event back to the active parent order.
+        Resuelve `target_process_trigger` para orquestación holónica entre órdenes:
+          1. `"ProcesoDestino[:TRIGGER_INICIAL]"` o `"ProcesoDestino[.TRIGGER_INICIAL]"`:
+             instancia una orden hijo vinculada (`parent_order_id=source_order.id`) y,
+             si se indicó trigger inicial habilitado, lo dispara automáticamente.
+          2. Señal de retorno hacia `source_order.parent_order_id`: propaga el evento
+             hacia la orden padre activa cuando el subproceso concluye.
         """
         sep = ":" if ":" in target_spec else ("." if "." in target_spec else None)
         if sep is not None:
@@ -292,7 +291,7 @@ class WorkflowEngine:
                 )
             return child_id, None
 
-        # Fallback: check if target_spec is an upward callback event for an active parent order
+        # Retorno ascendente: verifica si `target_spec` corresponde a una señal habilitada en la orden padre activa
         if source_order.parent_order_id is not None:
             parent_id = int(source_order.parent_order_id)
             parent_order = repo.load_order(parent_id)
@@ -315,7 +314,7 @@ class WorkflowEngine:
         return None, None
 
     # =========================================================================
-    # BATCH EXECUTION, ORDER CLOSURE & OPERATIONAL DIAGNOSTICS
+    # EJECUCIÓN POR LOTES, CIERRE DE ÓRDENES Y DIAGNÓSTICO OPERATIVO
     # =========================================================================
 
     def run_batch_pattern(
@@ -326,8 +325,8 @@ class WorkflowEngine:
         raise_on_error: bool = False,
     ) -> dict[str, Any]:
         """
-        Sequentially dispatches a list of events/triggers against `order_id`,
-        persisting each valid step and returning a consolidated trace verdict.
+        Despacha secuencialmente una lista de eventos/triggers sobre `order_id`,
+        persistiendo cada paso válido y retornando el veredicto consolidado de la traza.
         """
         clean_events = [ev.strip() for ev in events if ev and ev.strip()]
         steps: list[dict[str, Any]] = []
@@ -379,9 +378,9 @@ class WorkflowEngine:
         tolerance_factor: float = 1.25,
     ) -> dict[str, Any]:
         """
-        Delegates to `PetriDiagnostics` to compute Phase 1 CPM Lead Time and
-        reconstruct Phase 2/3 watchdogs and causal bottleneck diagnostics purely
-        from persisted `HistoryDelta` records in MySQL.
+        Delega en `PetriDiagnostics` el cálculo de Fase 1 (CPM Lead Time) y la
+        reconstrucción de Fases 2/3 (Watchdogs y diagnóstico causal) exclusivamente
+        a partir de los registros `HistoryDelta` almacenados en MySQL.
         """
         with self._repo_scope() as repo:
             order = repo.load_order(order_id)
@@ -416,7 +415,7 @@ class WorkflowEngine:
                 "diagnostics": diag.to_dict(),
             }
 
-        # Automaton (DFA / PDA) elapsed summary
+        # Resumen temporal para autómatas (DFA / PDA) a partir de la traza persistida
         created_at = timestamps["created_at"]
         end_ts = order.history[-1].timestamp if order.history else (current_time or created_at)
         elapsed_s = max(0.0, (end_ts - created_at).total_seconds())
@@ -438,23 +437,23 @@ class WorkflowEngine:
         *,
         status: OrderStatus | str = OrderStatus.COMPLETED,
     ) -> bool:
-        """Closes an active order if it satisfies formal acceptance (or forces cancellation)."""
+        """Cierra una orden activa si satisface aceptación formal (o fuerza cancelación)."""
         with self._repo_scope() as repo:
             order = repo.load_order(order_id)
             model = repo.load_process_definition(int(order.process_model_id))
             return repo.close_order(order_id, model=model, status=status)
 
     # =========================================================================
-    # READ-ONLY QUERY FACADE (KEEPS PRESENTATION LAYERS SQL-FREE)
+    # FACHADA DE CONSULTA (MANTIENE LAS INTERFACES LIBRES DE SQL)
     # =========================================================================
 
     def list_process_definitions(self) -> list[dict[str, Any]]:
-        """Lists all certified business process definitions persisted in MySQL."""
+        """Lista todas las definiciones de proceso certificadas persistidas en MySQL."""
         with self._repo_scope() as repo:
             return repo.list_process_definitions()
 
     def load_process_definition(self, process_id: int) -> WorkflowModel:
-        """Loads a reconstructed OOP `WorkflowModel` by its `process_definitions.id`."""
+        """Carga y reconstruye un `WorkflowModel` OOP por su `process_definitions.id`."""
         with self._repo_scope() as repo:
             return repo.load_process_definition(process_id)
 
@@ -465,11 +464,11 @@ class WorkflowEngine:
         status: OrderStatus | str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Lists persisted workflow orders joined with process metadata."""
+        """Lista las órdenes persistidas junto con los metadatos de su proceso."""
         with self._repo_scope() as repo:
             return repo.list_orders(process_id=process_id, status=status, limit=limit)
 
     def load_order(self, order_id: int) -> Order:
-        """Loads a persisted `Order` and its chronological `HistoryDelta` list."""
+        """Carga una `Order` persistida junto con su historial cronológico de `HistoryDelta`."""
         with self._repo_scope() as repo:
             return repo.load_order(order_id)

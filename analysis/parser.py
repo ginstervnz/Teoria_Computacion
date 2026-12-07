@@ -1,14 +1,14 @@
 """
-Bilingual (English/Spanish) YAML parser constructing unified domain models.
+Parser YAML bilingüe (inglés/español) que construye modelos de dominio orientados a objetos.
 
-Auto-detects and instantiates:
-  - `DFA` (Chomsky Type 3 — 5-tuple)
-  - `PDA` (Chomsky Type 2 — 7-tuple with LIFO stack)
-  - `PetriNet` (5-tuple with sparse `Place`, `Transition`, and `Resource` objects)
-  - `SupervisedPetriNet` (when GMEC supervisory constraints are declared)
+Autodetecta e instancia a partir de la especificación validada:
+  - `DFA` (Chomsky Tipo 3 — 5-tupla)
+  - `PDA` (Chomsky Tipo 2 — 7-tupla con pila LIFO)
+  - `PetriNet` (5-tupla sobre objetos dispersos `Place`, `Transition` y `Resource`)
+  - `SupervisedPetriNet` (cuando existen restricciones lineales GMEC de Control Supervisor)
 
-Supports both bipartite arc-list specifications (`arcs` / `arcos`) and sparse
-transition specifications (`transitions` / `transiciones_petri` with `pre`/`post`).
+Admite tanto el formato de lista de arcos (`arcs` / `arcos`) como el formato disperso
+en línea (`pre` / `post` dentro de cada transición).
 """
 
 from __future__ import annotations
@@ -31,11 +31,11 @@ from unified_engine.domain.supervisor import GMECConstraint, SupervisedPetriNet
 
 
 class YamlWorkflowParser:
-    """Stateless factory translating validated YAML specs into `WorkflowModel` instances."""
+    """Fábrica sin estado que traduce especificaciones YAML validadas en instancias `WorkflowModel`."""
 
     @classmethod
     def parse_file(cls, yaml_path: str | Path) -> WorkflowModel:
-        """Validates and parses a YAML file into a domain `WorkflowModel`."""
+        """Valida en dos niveles y parsea un archivo YAML hacia su `WorkflowModel` de dominio."""
         report = WorkflowValidator.validate_file(yaml_path)
         return cls._instantiate(report)
 
@@ -45,7 +45,7 @@ class YamlWorkflowParser:
         yaml_content: str,
         source_name: str = "workflow_model",
     ) -> WorkflowModel:
-        """Validates and parses a raw YAML string into a domain `WorkflowModel`."""
+        """Valida y parsea una cadena YAML cruda hacia su `WorkflowModel` de dominio."""
         report = WorkflowValidator.validate_yaml(yaml_content, source_name=source_name)
         return cls._instantiate(report)
 
@@ -55,7 +55,7 @@ class YamlWorkflowParser:
         spec: Mapping[str, Any],
         source_name: str = "workflow_model",
     ) -> WorkflowModel:
-        """Validates and parses an in-memory dictionary into a domain `WorkflowModel`."""
+        """Valida y parsea un diccionario en memoria hacia su `WorkflowModel` de dominio."""
         report = WorkflowValidator.validate_dict(spec, source_name=source_name)
         return cls._instantiate(report)
 
@@ -64,7 +64,7 @@ class YamlWorkflowParser:
         cls,
         yaml_path: str | Path,
     ) -> tuple[WorkflowModel, ValidationReport]:
-        """Parses a YAML file and returns both the `WorkflowModel` and `ValidationReport`."""
+        """Parsea un archivo YAML retornando tanto el `WorkflowModel` como el `ValidationReport`."""
         report = WorkflowValidator.validate_file(yaml_path)
         return cls._instantiate(report), report
 
@@ -135,5 +135,5 @@ class YamlWorkflowParser:
 
 
 def parse_yaml_workflow(yaml_path: str | Path) -> WorkflowModel:
-    """Convenience entrypoint parsing a YAML file into a domain `WorkflowModel`."""
+    """Función de entrada directa para parsear un archivo YAML en un `WorkflowModel`."""
     return YamlWorkflowParser.parse_file(yaml_path)
